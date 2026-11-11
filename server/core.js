@@ -670,25 +670,31 @@ function explodeHe(room, grenade) {
     if (owner && other !== owner && !enemies(room, owner, other)) {
       continue;
     }
-    const chest = [other.pos[0], other.pos[1] + 1.0, other.pos[2]];
-    const distanceToBlast = dist3(at, chest);
+    // Measure to the nearest part of the body, not the chest: a grenade at someone's feet is
+    // touching them, not a metre away.
+    const top = other.pos[1] + (other.crouch ? 1.1 : 1.7);
+    const nearestY = Math.min(Math.max(at[1], other.pos[1] + 0.1), top);
+    const distanceToBlast = dist3(at, [other.pos[0], nearestY, other.pos[2]]);
     if (distanceToBlast > NADE.heRadius) {
       continue;
     }
-    if (distanceToBlast > 0.3) {
+    const chest = [other.pos[0], other.pos[1] + 1.0, other.pos[2]];
+    const chestDistance = dist3(at, chest);
+    if (chestDistance > 0.3) {
       const direction = [
-        (chest[0] - at[0]) / distanceToBlast,
-        (chest[1] - at[1]) / distanceToBlast,
-        (chest[2] - at[2]) / distanceToBlast,
+        (chest[0] - at[0]) / chestDistance,
+        (chest[1] - at[1]) / chestDistance,
+        (chest[2] - at[2]) / chestDistance,
       ];
-      if (raycastWorld(at, direction, distanceToBlast - 0.2, room.solids)) {
+      if (raycastWorld(at, direction, chestDistance - 0.2, room.solids)) {
         continue;
       }
     }
-    const damage = absorbArmor(
-      other,
-      Math.round(NADE.heDmg * (1 - distanceToBlast / NADE.heRadius)),
-    );
+    const lethal = distanceToBlast <= NADE.heLethal;
+    const falloff = (NADE.heRadius - distanceToBlast) / (NADE.heRadius - NADE.heLethal);
+    const damage = lethal
+      ? NADE.heKill
+      : absorbArmor(other, Math.round(NADE.heDmg * falloff ** 1.5));
     if (damage <= 0) {
       continue;
     }

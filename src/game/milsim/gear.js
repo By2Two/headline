@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { decodeGear } from '../../../shared/milsim/config.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { SKIN, SLEEVE } from '../guns.js';
-import { applyLookColors } from '../character.js';
+import { applyLookColors, mergeStatic } from '../character.js';
+import { addClassKit, removeClassKit } from '../classKit.js';
 
 const createMaterial = (color, roughness = 0.85, metalness = 0) =>
   new THREE.MeshStandardMaterial({ color: color, roughness: roughness, metalness: metalness });
@@ -308,6 +309,8 @@ export function applyMilGear(rig, code, baseLook) {
       cover(knee, [0, -0.18, 0], [0.2, 0.36, 0.23], 65, { len: 0.18 });
     }
   }
+  removeClassKit(rig.milClassKit);
+  rig.milClassKit = addClassKit(rig, gear, group);
   if (gear.pack !== 'none') {
     const big = gear.pack === 'large';
     group.add(
@@ -336,6 +339,7 @@ export function applyMilGear(rig, code, baseLook) {
       );
     }
   }
+  mergeStatic(group);
 }
 
 function receiverTop(gun, muzzleZ, pistol = false) {

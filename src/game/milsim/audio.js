@@ -46,6 +46,10 @@ const FAR_BY_CLASS = {
 const NEAR_FAR_START_M = 60;
 const NEAR_FAR_SPAN_M = 300;
 const MINIGUN_SOUND_GAP_S = 0.1;
+// Vehicle weapons fire fast and their samples are hot, so they play well below a rifle shot.
+const VEHICLE_SHOT_GAIN = { minigun: 0.26, hmg: 0.6, autocannon: 0.7 };
+// Tracked vehicles were drowning everything else out.
+const LOOP_VOLUME = { tank: 0.4, ifv: 0.55, apc: 0.7 };
 const LOOP_FILES = {
   heli: 'rotor_heli',
   jeep: 'engine_jeep',
@@ -109,7 +113,10 @@ export class MilsimAudio extends GameAudio {
       }
       this.minigunAt = now;
     }
-    if (this.sample(this.shotSample(id), { gain: gain * 0.9, pan, rate: vary(0.04) })) {
+    const sampleGain = gain * (VEHICLE_SHOT_GAIN[id] ?? 0.9);
+    // The minigun is pitched down a little so the burst reads as a growl, not a screech.
+    const rate = id === 'minigun' ? 0.84 * vary(0.02) : vary(0.04);
+    if (this.sample(this.shotSample(id), { gain: sampleGain, pan, rate })) {
       return;
     }
     super.shot(id === 'rpg' || id === 'cannon' ? 'awp' : id, { gain, pan });
@@ -447,7 +454,7 @@ export class MilsimAudio extends GameAudio {
     ];
     const recorded = this.bufferOf(LOOP_FILES[kind === 'heli' ? 'heli' : type] || 'engine_jeep');
     if (recorded) {
-      return this.recordedLoop(kind, recorded, range);
+      return this.recordedLoop(kind, recorded, range, LOOP_VOLUME[type] ?? 1);
     }
     const context = this.ctx;
     const out = context.createGain();
@@ -606,7 +613,7 @@ export class MilsimAudio extends GameAudio {
     };
   }
 
-  recordedLoop(kind, buffer, range) {
+  recordedLoop(kind, buffer, range, volume = 1) {
     const context = this.ctx;
     const out = context.createGain();
     out.gain.value = 0;
@@ -640,10 +647,10 @@ export class MilsimAudio extends GameAudio {
             ? 0
             : Math.min(
                 0.6,
-                (heli ? 0.8 : 0.55) * power * (1 / (1 + fallback / (heli ? 70 : range))),
+                (heli ? 0.8 : 0.55) * volume * power * (1 / (1 + fallback / (heli ? 70 : range))),
               );
         if (inside) {
-          gain = Math.min(gain, heli ? 0.2 : 0.16);
+          gain = Math.min(gain, (heli ? 0.2 : 0.16) * volume);
         }
         const doppler = Math.max(
           0.86,

@@ -20,11 +20,12 @@ import { NADE, nadeStart, stepNade, smokeBlocks } from '../../shared/nade.js';
 import { buildWorld, disposeWorld } from './world.js';
 import { Effects } from './effects.js';
 import { Viewmodel } from './viewmodel.js';
+import { applyMetalEnv } from './envMap.js';
 import { RemotePlayer } from './players.js';
 import { Net } from './net.js';
 import { GameAudio } from './audio.js';
 import { Lobby } from './lobby.js';
-import { CharacterRig } from './character.js';
+import { CharacterRig, setCharacterDetail } from './character.js';
 import { sanitizeLook, decodeLook } from '../../shared/look.js';
 import { sanitizeSkins, SKINS } from '../../shared/skins.js';
 import { applySkin } from './skins.js';
@@ -161,6 +162,8 @@ export class Engine {
     this.cur = this.slots[0];
     this.lastWeapon = this.slots[1];
     this.look = sanitizeLook(settings.look);
+    // The figure in the menu is always built at full detail, whatever the last match used.
+    setCharacterDetail(true);
     this.lobby = new Lobby(this.loadout.primary, this.look);
     this.selfBody = new CharacterRig(this.look);
     this.viewmodel.setLook(this.look);
@@ -211,6 +214,9 @@ export class Engine {
     this.bind();
     this.resize();
     this.applySettings(settings);
+    if (new URLSearchParams(location.search).has('tacdebug')) {
+      window.__tac = this;
+    }
     this.raf = requestAnimationFrame(this.loop);
   }
 
@@ -279,6 +285,8 @@ export class Engine {
       renderer.shadowMap.type !== preset.shadowType;
     renderer.shadowMap.enabled = preset.shadows;
     renderer.shadowMap.type = preset.shadowType;
+    this.effects?.setLightBudget(this.lightBudget());
+    setCharacterDetail(this.settings.tacGfx === 'high');
     this.worldGroup?.traverse((object) => {
       if (
         object.isDirectionalLight &&
@@ -297,6 +305,11 @@ export class Engine {
         }
       });
     }
+  }
+
+  // How many flash lights (muzzle, explosions) may light the world at once.
+  lightBudget() {
+    return { high: 3, medium: 2, low: 0 }[this.settings.tacGfx] ?? 3;
   }
 
   applySettings(state) {
@@ -691,9 +704,24 @@ export class Engine {
     this.siteFlash = null;
   }
 
+  // Touch devices have no pointer to lock: "locked" just means the on-screen controls are live.
+  setTouchMode(on) {
+    this.locked = on;
+    this.lockedAt = performance.now();
+    if (!on) {
+      this.keys.clear();
+      this.mouse.l = this.mouse.r = false;
+    }
+    this.store.set({ locked: on });
+  }
+
   lock() {
     if (this.settings.fullscreen) {
       this.enterFullscreen();
+    }
+    if (this.touch) {
+      this.setTouchMode(true);
+      return;
     }
     try {
       const press = this.canvas.requestPointerLock(
@@ -708,6 +736,9 @@ export class Engine {
   }
 
   onLockChange() {
+    if (this.touch) {
+      return;
+    }
     this.locked = document.pointerLockElement === this.canvas;
     this.lockedAt = performance.now();
     this.mouseAvg = 0;
@@ -1618,6 +1649,8 @@ export class Engine {
         performance.now() - lastBlast.t < 1500
       ) {
         victim.explode(lastBlast.pos, lastBlast.power, this.effects);
+      } else if (message.h && HEAVY_GUNS.has(message.w)) {
+        victim.popHead(this.effects);
       }
       if (message.g) {
         this.effects.gush(() => victim.bleedPoint(message.h), 1.5);
@@ -1644,6 +1677,17 @@ export class Engine {
       this.killfeed.shift();
     }
     if (message.v === this.myId) {
+      const killer = this.latest?.players.find((player) => player.i === message.k);
+      this.deathBy = {
+        self: message.k === this.myId,
+        name: message.kn,
+        team: message.kt,
+        weapon: message.w,
+        head: !!message.h,
+        distance: killer
+          ? Math.round(Math.hypot(killer.p[0] - this.ms.x, killer.p[2] - this.ms.z))
+          : null,
+      };
       this.audio.hurt();
       this.setDead();
     }
@@ -2355,6 +2399,7 @@ export class Engine {
     for (const event of ends) {
       this.effects.tracer(muzzle, event);
     }
+    this.effects.muzzleLight(muzzle, weapon.silenced ? 0.12 : weapon.pellets ? 0.5 : 0.35);
     if (weapon.id === 'awp') {
       this.effects.smoke(muzzle, end);
     }
@@ -2735,6 +2780,7 @@ export class Engine {
       chat,
       damage: this.damage.slice(),
       hit: this.hit,
+      deathBy: this.alive ? null : this.deathBy || null,
       respawnIn: this.alive ? 0 : Math.max(0, Math.ceil((this.respawnAt - nowMs) / 1000)),
       score: this.score || [0, 0],
       goal: this.goal || 100,
@@ -2787,6 +2833,7 @@ export class Engine {
     const renderer = this.renderer;
     renderer.clear();
     if (!this.joined) {
+      applyMetalEnv(this.lobby.scene, renderer);
       renderer.render(this.lobby.scene, this.lobby.camera);
       return;
     }

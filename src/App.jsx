@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { inventory, ownsSkin, ownsWeapon } from './inventory.js';
 import { Engine } from './game/engine.js';
+import TouchControls from './ui/TouchControls.jsx';
 import { store } from './game/store.js';
 import { loadSettings, saveSettings } from './settings.js';
 import Menu, { Settings, Controls, MilControls, WarControls, MilGraphics } from './ui/Menu.jsx';
@@ -150,6 +151,12 @@ function Pause({ hud, engine, settings, setSettings }) {
   );
 }
 
+// Phones and tablets: no mouse to lock, so the tactical mode gets on-screen controls.
+const IS_TOUCH =
+  typeof window !== 'undefined' &&
+  window.matchMedia('(pointer: coarse)').matches &&
+  'ontouchstart' in window;
+
 export default function App() {
   const canvasRef = useRef(null);
   const [engine, setEngine] = useState(null);
@@ -219,6 +226,7 @@ export default function App() {
         return;
       }
       engine = new Cls(canvasRef.current, store, loadSettings());
+      engine.touch = IS_TOUCH && genre === 'tactical';
       setEngine(engine);
     })();
     return () => {
@@ -262,6 +270,9 @@ export default function App() {
         <Suspense fallback={null}>
           <WarfareHud hud={hud} engine={engine} />
         </Suspense>
+      )}
+      {engine && engine.touch && playing && !lobby && hud.locked && !hud.buyOpen && (
+        <TouchControls engine={engine} />
       )}
       {showMenu && (
         <Menu

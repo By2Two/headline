@@ -3009,3 +3009,167 @@ label.name input,
     grid-template-columns: 1fr;
   }
 }
+
+/* Damage dealt, floating up from the crosshair. */
+.hitdmg {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  margin: -34px 0 0 22px;
+  font:
+    700 20px 'Barlow Condensed',
+    sans-serif;
+  color: #fff;
+  text-shadow: 0 0 3px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+  animation: hitdmg 0.7s ease-out forwards;
+}
+.hitdmg.head {
+  color: var(--red);
+}
+@keyframes hitdmg {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-22px);
+  }
+}
+
+/* Who killed you, with what, from how far. */
+.death-recap {
+  position: absolute;
+  left: 50%;
+  top: 62%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 22px;
+  background: rgba(13, 16, 18, 0.72);
+  border-top: 2px solid var(--red);
+  font-family: 'Barlow Condensed', sans-serif;
+  color: #e9e6dc;
+  pointer-events: none;
+}
+.death-recap span {
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+.death-recap b {
+  font-size: 26px;
+  line-height: 1;
+}
+.death-recap b.t {
+  color: #e08a2e;
+}
+.death-recap b.ct {
+  color: #3b82d6;
+}
+.death-recap em {
+  font-style: normal;
+  font-size: 15px;
+  opacity: 0.85;
+}
+
+/* On-screen controls for touch devices. */
+.touch {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: 5;
+}
+.touch-stick {
+  position: absolute;
+  width: 112px;
+  height: 112px;
+  margin: -56px 0 0 -56px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.06);
+  pointer-events: none;
+}
+.touch-stick i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 46px;
+  height: 46px;
+  margin: -23px 0 0 -23px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.45);
+}
+.touch-btn {
+  position: absolute;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  background: rgba(13, 16, 18, 0.45);
+  color: #fff;
+  font:
+    600 13px 'Barlow Condensed',
+    sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  touch-action: none;
+}
+.touch-btn:active,
+.touch-btn.on {
+  background: rgba(244, 196, 48, 0.55);
+}
+.touch-btn.tb-fire {
+  right: calc(28px + env(safe-area-inset-right));
+  bottom: 96px;
+  width: 84px;
+  height: 84px;
+  font-size: 16px;
+  border-color: rgba(255, 90, 70, 0.8);
+}
+.touch-btn.tb-aim {
+  right: calc(124px + env(safe-area-inset-right));
+  bottom: 132px;
+}
+.touch-btn.tb-jump {
+  right: calc(120px + env(safe-area-inset-right));
+  bottom: 56px;
+}
+.touch-btn.tb-crouch {
+  right: calc(40px + env(safe-area-inset-right));
+  bottom: 24px;
+}
+.touch-btn.tb-reload {
+  right: calc(36px + env(safe-area-inset-right));
+  bottom: 196px;
+}
+.touch-btn.tb-swap {
+  right: calc(108px + env(safe-area-inset-right));
+  bottom: 208px;
+}
+.touch-btn.tb-nade {
+  right: calc(180px + env(safe-area-inset-right));
+  bottom: 196px;
+}
+.touch-btn.tb-use {
+  right: calc(196px + env(safe-area-inset-right));
+  bottom: 100px;
+}
+.touch-btn.tb-buy {
+  right: calc(28px + env(safe-area-inset-right));
+  top: 108px;
+  width: 50px;
+  height: 50px;
+}
+.touch-btn.tb-menu {
+  right: calc(88px + env(safe-area-inset-right));
+  top: 108px;
+  width: 50px;
+  height: 50px;
+}

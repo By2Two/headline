@@ -251,6 +251,28 @@ const moveTowards = (from, target, step) =>
   Math.abs(target - from) <= step ? target : from + Math.sign(target - from) * step;
 const torqueCurve = (speed, top) => Math.max(0, 1 - (Math.max(0, speed) / top) ** 2);
 
+// Automatic gearbox: picks the gear from road speed, with a short pause in drive on each shift.
+function autoShift(vehicle, maxSpeed, throttle, deltaTime) {
+  let index = vehicle.gear >= 1 && vehicle.gear <= 4 ? vehicle.gear : 1;
+  vehicle.shiftT = Math.max(0, (vehicle.shiftT || 0) - deltaTime);
+  if (vehicle.v < 0.3 && throttle < 0) {
+    vehicle.gear = -1;
+    return GEARS[-1];
+  }
+  const speed = Math.max(0, vehicle.v);
+  if (vehicle.shiftT <= 0) {
+    if (index < 4 && speed > maxSpeed * GEARS[index].v * 0.93) {
+      index++;
+      vehicle.shiftT = 0.28;
+    } else if (index > 1 && speed < maxSpeed * GEARS[index - 1].v * 0.62) {
+      index--;
+      vehicle.shiftT = 0.18;
+    }
+  }
+  vehicle.gear = index;
+  return GEARS[index];
+}
+
 export function stepCar(vehicle, input, deltaTime, world, others) {
   const definition = VEHICLES[vehicle.type];
   const forwardX = -Math.sin(vehicle.yaw);
@@ -306,15 +328,24 @@ export function stepCar(vehicle, input, deltaTime, world, others) {
       acceleration -= direction * 1.6;
     }
   } else {
+    // Each gear trades pull for speed: first is the strongest and tops out early, fourth is weak
+    // but carries the vehicle to its top speed. Pull peaks in the middle of each gear's range.
+    const gear = autoShift(vehicle, maxSpeed, throttleInput, deltaTime);
     if (throttleInput > 0) {
-      acceleration =
-        vehicle.v < -0.3
-          ? definition.brake
-          : definition.accel *
-            torqueCurve(vehicle.v, maxSpeed) *
-            throttleInput *
-            power *
-            (vehicle.v < 4 ? 1.5 : 1);
+      if (vehicle.v < -0.3) {
+        acceleration = definition.brake;
+      } else {
+        const revs = Math.max(0, vehicle.v / (maxSpeed * gear.v || 1));
+        const pull = revs >= 1.03 ? 0 : 0.62 + 0.5 * Math.sin(Math.PI * Math.min(1, revs));
+        acceleration =
+          definition.accel *
+          gear.a *
+          pull *
+          throttleInput *
+          power *
+          (vehicle.shiftT > 0 ? 0.25 : 1) *
+          (vehicle.v < 4 ? 1.25 : 1);
+      }
     } else if (throttleInput < 0) {
       acceleration =
         vehicle.v > 0.3
@@ -472,13 +503,18 @@ export function stepHeli(vehicle, input, deltaTime, world) {
     0,
     Math.min(1, vehicle.rotor + (input.engine ? deltaTime / 6 : -deltaTime / 10)),
   );
-  vehicle.coll = Math.max(0, Math.min(1, vehicle.coll + (input.coll || 0) * deltaTime * 0.55));
+  vehicle.coll = Math.max(
+    0,
+    Math.min(1, vehicle.coll + (input.coll || 0) * deltaTime * (input.assist ? 1.35 : 0.55)),
+  );
   if (!input.engine) {
     vehicle.coll = Math.max(0, vehicle.coll - deltaTime * 0.3);
   }
   const burning = !!vehicle.burning;
-  const tPitch = -(input.pitch || 0) * 0.42;
-  const tRoll = -(input.roll || 0) * 0.5;
+  // With flight assist (a player at the stick) the airframe answers faster and tilts further.
+  const agile = input.assist ? 1.5 : 1;
+  const tPitch = -(input.pitch || 0) * (input.assist ? 0.5 : 0.42);
+  const tRoll = -(input.roll || 0) * (input.assist ? 0.58 : 0.5);
   const ground = groundFor(world, vehicle.x, vehicle.z, vehicle.y);
   const onGround = vehicle.y <= ground + 0.05;
   const forwardX = -Math.sin(vehicle.yaw);
@@ -498,9 +534,11 @@ export function stepHeli(vehicle, input, deltaTime, world) {
     const angularDrag = HELI_ANGULAR_DRAG + Math.max(0, forwardSpeed) * HELI_ANGULAR_DRAG_PER_MS;
     const steerRate = (target, current, rate) => {
       const wanted =
-        Math.max(-HELI_MAX_RATE, Math.min(HELI_MAX_RATE, (target - current) * HELI_ATTITUDE_GAIN)) *
-        authority;
-      const step = HELI_ANGULAR_ACCEL * deltaTime * (burning ? HELI_BURN_AUTHORITY : 1);
+        Math.max(
+          -HELI_MAX_RATE * agile,
+          Math.min(HELI_MAX_RATE * agile, (target - current) * HELI_ATTITUDE_GAIN * agile),
+        ) * authority;
+      const step = HELI_ANGULAR_ACCEL * agile * deltaTime * (burning ? HELI_BURN_AUTHORITY : 1);
       return (
         (rate + Math.max(-step, Math.min(step, wanted - rate))) * Math.exp(-angularDrag * deltaTime)
       );
@@ -522,8 +560,13 @@ export function stepHeli(vehicle, input, deltaTime, world) {
     );
   }
   if (!onGround || vehicle.rotor > 0.5) {
+    // Banking at speed turns the nose into the bank, so a roll alone flies a clean turn.
+    const coordinated = input.assist
+      ? vehicle.roll * 0.9 * Math.max(0, Math.min(1, forwardSpeed / 22))
+      : 0;
     vehicle.yawRate +=
-      ((input.yaw || 0) * vehicle.rotor - vehicle.yawRate) * Math.min(1, deltaTime * 3);
+      (((input.yaw || 0) + coordinated) * vehicle.rotor - vehicle.yawRate) *
+      Math.min(1, deltaTime * (input.assist ? 4.5 : 3));
   } else {
     vehicle.yawRate = 0;
   }
@@ -560,8 +603,12 @@ export function stepHeli(vehicle, input, deltaTime, world) {
   let accelerationX = upVector[0] * lift;
   let accelerationY = upVector[1] * lift - GRAVITY;
   let accelerationZ = upVector[2] * lift;
-  const alongDrag = forwardSpeed * HELI_DRAG_ALONG + forwardSpeed * Math.abs(forwardSpeed) * 0.003;
-  const sideDrag = sideSpeed * (HELI_DRAG_SIDE + Math.abs(sideSpeed) * HELI_DRAG_SIDE_PER_MS);
+  // Hands off the stick with assist on, the helicopter brakes itself into a hover.
+  const settle = input.assist && !input.pitch && !input.roll ? 3 : 1;
+  const alongDrag =
+    forwardSpeed * HELI_DRAG_ALONG * settle + forwardSpeed * Math.abs(forwardSpeed) * 0.003;
+  const sideDrag =
+    sideSpeed * (HELI_DRAG_SIDE * settle + Math.abs(sideSpeed) * HELI_DRAG_SIDE_PER_MS);
   accelerationX -= forwardX * alongDrag - forwardZ * sideDrag;
   accelerationZ -= forwardZ * alongDrag + forwardX * sideDrag;
   accelerationY -= vehicle.vy * HELI_DRAG_VERTICAL;

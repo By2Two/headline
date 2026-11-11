@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getMap } from '../../shared/map.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const TILE = 2;
 
@@ -170,6 +171,98 @@ function scaleBoxUV(geometry, width, height, depth) {
   texture.needsUpdate = true;
 }
 
+const SKY_VERTEX = /* glsl */ `
+  varying vec3 vDirection;
+  void main() {
+    vDirection = position;
+    vec4 viewPosition = viewMatrix * vec4(position, 0.0);
+    gl_Position = projectionMatrix * vec4(viewPosition.xyz, 1.0);
+    gl_Position.z = gl_Position.w;
+  }
+`;
+const SKY_FRAGMENT = /* glsl */ `
+  uniform vec3 uHorizon;
+  uniform vec3 uZenith;
+  uniform vec3 uSunDirection;
+  uniform vec3 uSunColor;
+  uniform vec3 uCloudColor;
+  uniform float uTime;
+  varying vec3 vDirection;
+  float hash(vec2 point) {
+    return fract(sin(dot(point, vec2(127.1, 311.7))) * 43758.5453);
+  }
+  float noise(vec2 point) {
+    vec2 cell = floor(point);
+    vec2 blend = fract(point);
+    blend = blend * blend * (3.0 - 2.0 * blend);
+    return mix(
+      mix(hash(cell), hash(cell + vec2(1.0, 0.0)), blend.x),
+      mix(hash(cell + vec2(0.0, 1.0)), hash(cell + vec2(1.0, 1.0)), blend.x),
+      blend.y
+    );
+  }
+  float fbm(vec2 point) {
+    float total = 0.0;
+    float amplitude = 0.5;
+    for (int octave = 0; octave < 3; octave++) {
+      total += amplitude * noise(point);
+      point = point * 2.03 + 17.0;
+      amplitude *= 0.5;
+    }
+    return total;
+  }
+  void main() {
+    vec3 direction = normalize(vDirection);
+    float height = max(direction.y, 0.0);
+    vec3 color = mix(uHorizon, uZenith, pow(height, 0.5));
+    float sun = max(dot(direction, uSunDirection), 0.0);
+    color += uSunColor * (pow(sun, 900.0) * 6.0 + pow(sun, 48.0) * 0.3 + pow(sun, 5.0) * 0.1);
+    vec2 plane = direction.xz / (height + 0.14);
+    float cover = fbm(plane * 0.9 + vec2(uTime * 0.006, uTime * 0.002));
+    float cloud = smoothstep(0.42, 0.66, cover);
+    cloud *= smoothstep(0.0, 0.22, direction.y);
+    vec3 lit = uCloudColor * (0.82 + 0.3 * pow(sun, 3.0));
+    color = mix(color, lit, cloud * 0.8);
+    gl_FragColor = vec4(color, 1.0);
+    #include <colorspace_fragment>
+  }
+`;
+
+// Gradient sky with a sun and slow clouds. The horizon is the fog colour, so distant
+// geometry fades into it without a seam.
+function buildSky(theme, sunDirection) {
+  const horizon = new THREE.Color(theme.sky);
+  const hsl = horizon.getHSL({ h: 0, s: 0, l: 0 });
+  const daylight = Math.min(1, hsl.l / 0.6);
+  const zenith = new THREE.Color().setHSL(
+    hsl.h,
+    Math.min(0.75, hsl.s * 1.5 + 0.12),
+    hsl.l * (0.52 + 0.1 * (1 - daylight)),
+  );
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uHorizon: { value: horizon },
+      uZenith: { value: zenith },
+      uSunDirection: { value: sunDirection.clone().normalize() },
+      uSunColor: { value: new THREE.Color(1, 0.93, 0.8).multiplyScalar(daylight * daylight) },
+      uCloudColor: { value: horizon.clone().lerp(new THREE.Color(1, 1, 1), 0.75 * daylight) },
+      uTime: { value: 0 },
+    },
+    vertexShader: SKY_VERTEX,
+    fragmentShader: SKY_FRAGMENT,
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+  });
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), material);
+  sky.frustumCulled = false;
+  sky.renderOrder = -10;
+  sky.onBeforeRender = () => {
+    material.uniforms.uTime.value = performance.now() / 1000;
+  };
+  return sky;
+}
+
 export function buildWorld(scene, mapId) {
   const map = getMap(mapId);
   const theme = map.theme;
@@ -193,6 +286,7 @@ export function buildWorld(scene, mapId) {
   });
   sun.shadow.bias = -0.0005;
   group.add(sun);
+  group.add(buildSky(theme, sun.position));
 
   const materials = {
     wall: new THREE.MeshStandardMaterial({ map: wallTexture(theme.wall), roughness: 0.95 }),
@@ -220,25 +314,44 @@ export function buildWorld(scene, mapId) {
   floor.receiveShadow = true;
   group.add(floor);
 
+  // The map is hundreds of boxes. Drawn one by one that is hundreds of draw calls every frame,
+  // so everything that never changes is merged into one mesh per material; only the breakable
+  // doors stay separate.
   const doorMeshes = new Map();
+  const merged = new Map();
   for (const box of [...map.boxes, ...map.doors]) {
     const width = box.max[0] - box.min[0];
     const height = box.max[1] - box.min[1];
     const depth = box.max[2] - box.min[2];
     const geometry = new THREE.BoxGeometry(width, height, depth);
     scaleBoxUV(geometry, width, height, depth);
-    const mesh = new THREE.Mesh(geometry, materials[box.mat] || materials.wall);
-    mesh.position.set(
+    const center = [
       (box.min[0] + box.max[0]) / 2,
       (box.min[1] + box.max[1]) / 2,
       (box.min[2] + box.max[2]) / 2,
-    );
+    ];
+    const material = materials[box.mat] || materials.wall;
+    if (box.mat === 'door') {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(center[0], center[1], center[2]);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+      doorMeshes.set(box.door, mesh);
+      continue;
+    }
+    geometry.translate(center[0], center[1], center[2]);
+    if (!merged.has(material)) {
+      merged.set(material, []);
+    }
+    merged.get(material).push(geometry);
+  }
+  for (const [material, geometries] of merged) {
+    const mesh = new THREE.Mesh(mergeGeometries(geometries), material);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     group.add(mesh);
-    if (box.mat === 'door') {
-      doorMeshes.set(box.door, mesh);
-    }
+    geometries.forEach((geometry) => geometry.dispose());
   }
   group.userData.doors = doorMeshes;
 

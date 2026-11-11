@@ -27,6 +27,7 @@ import {
 import { OUTFITS, DEFAULT_LOOK } from '../../../shared/look.js';
 import { weaponThumb } from '../thumbs.js';
 import { CharacterRig } from '../../game/character.js';
+import { applyMetalEnv } from '../../game/envMap.js';
 import { applyMilGear, attachOptic } from '../../game/milsim/gear.js';
 import { attachGear, registerMilBuilders } from '../../game/milsim/items.js';
 
@@ -48,6 +49,7 @@ function CharPreview({ kit, look = DEFAULT_LOOK }) {
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     const scene = new THREE.Scene();
+    applyMetalEnv(scene, renderer);
     scene.add(new THREE.HemisphereLight(0xffffff, 0x404040, 1.4));
     const key = new THREE.DirectionalLight(0xffffff, 2.2);
     key.position.set(2, 3, 3);

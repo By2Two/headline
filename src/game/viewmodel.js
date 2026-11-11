@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { WEAPONS } from '../../shared/weapons.js';
 import { BUILDERS, SKIN, SLEEVE, buildDefuseKit } from './guns.js';
+import { applyMetalEnv } from './envMap.js';
+import { muzzleTexture } from './effects.js';
 import { outfitOf, skinOf } from '../../shared/look.js';
 import { applySkin } from './skins.js';
 import { knifeAnim } from './knifeAnims.js';
@@ -24,6 +26,10 @@ import {
 
 const SLIDE_KICK_M = 0.022;
 const SLIDE_RETURN_RATE = 22;
+const FLASH_TIME = 0.05;
+const CASING_COUNT = 8;
+const CASING_LIFE = 0.6;
+const CASING_GRAVITY = 5;
 
 export class Viewmodel {
   constructor() {
@@ -81,9 +87,9 @@ export class Viewmodel {
     });
 
     this.flash = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.18, 0.18),
+      new THREE.PlaneGeometry(0.3, 0.3),
       new THREE.MeshBasicMaterial({
-        color: 0xffd27a,
+        map: muzzleTexture(),
         transparent: true,
         opacity: 0.95,
         depthWrite: false,
@@ -93,6 +99,23 @@ export class Viewmodel {
     );
     this.flash.visible = false;
     this.root.add(this.flash);
+    // Lights the gun and hands for the instant of the shot. Always present so it never recompiles.
+    this.flashLight = new THREE.PointLight(0xffa850, 0, 1.6, 2);
+    this.root.add(this.flashLight);
+
+    const brass = new THREE.MeshStandardMaterial({ color: 0xc9a24c, roughness: 0.3, metalness: 1 });
+    const hull = new THREE.MeshStandardMaterial({ color: 0xa3261e, roughness: 0.6 });
+    const casingGeometry = new THREE.CylinderGeometry(0.0034, 0.0034, 0.016, 8).rotateX(
+      Math.PI / 2,
+    );
+    this.casings = Array.from({ length: CASING_COUNT }, () => {
+      const mesh = new THREE.Mesh(casingGeometry, brass);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      return { mesh, life: 0, velocity: new THREE.Vector3(), spin: new THREE.Vector3() };
+    });
+    this.casingMats = { brass, hull };
+    this.casingNext = 0;
 
     this.cur = 0;
     this.plant = 0;
@@ -143,8 +166,13 @@ export class Viewmodel {
       this.swingDir = -this.swingDir;
       return;
     }
-    this.flashT = 0.045;
+    this.flashT = FLASH_TIME;
     const gunData = this.guns[this.cur];
+    if (gunData.pump) {
+      this.shellDue = true;
+    } else if (!gunData.cylinder) {
+      this.eject(gunData);
+    }
     if (gunData.slides) {
       gunData.slides[gunData.muzzle2 && this.altSide ? 1 : 0].position.z = SLIDE_KICK_M;
     }
@@ -163,6 +191,46 @@ export class Viewmodel {
     this.flash.scale.setScalar(
       (0.8 + Math.random() * 0.6) * (this.guns[this.cur].silenced ? 0.3 : 1),
     );
+  }
+
+  // Throws a spent case out of the ejection port (roughly a third of the way down the barrel).
+  eject(gun, shell = false) {
+    const casing = this.casings[this.casingNext];
+    this.casingNext = (this.casingNext + 1) % this.casings.length;
+    const muzzle = gun.muzzle2 && this.altSide ? gun.muzzle2 : gun.muzzle;
+    this.root.updateMatrixWorld(true);
+    casing.mesh.position.set(muzzle.x + 0.014, muzzle.y + 0.012, muzzle.z * 0.3);
+    gun.group.localToWorld(casing.mesh.position);
+    casing.mesh.material = shell ? this.casingMats.hull : this.casingMats.brass;
+    casing.mesh.scale.setScalar(shell ? 2.4 : 1);
+    casing.mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+    casing.mesh.visible = true;
+    casing.velocity.set(
+      0.75 + Math.random() * 0.5,
+      0.65 + Math.random() * 0.5,
+      0.1 + Math.random() * 0.3,
+    );
+    casing.spin.set(
+      (Math.random() - 0.5) * 50,
+      (Math.random() - 0.5) * 50,
+      (Math.random() - 0.5) * 50,
+    );
+    casing.life = CASING_LIFE;
+  }
+
+  updateCasings(deltaTime) {
+    for (const casing of this.casings) {
+      if (casing.life <= 0) {
+        continue;
+      }
+      casing.life -= deltaTime;
+      casing.velocity.y -= CASING_GRAVITY * deltaTime;
+      casing.mesh.position.addScaledVector(casing.velocity, deltaTime);
+      casing.mesh.rotation.x += casing.spin.x * deltaTime;
+      casing.mesh.rotation.y += casing.spin.y * deltaTime;
+      casing.mesh.rotation.z += casing.spin.z * deltaTime;
+      casing.mesh.visible = casing.life > 0;
+    }
   }
 
   // Reload choreography, driven by progress 0..1 of the reload timer:
@@ -207,6 +275,8 @@ export class Viewmodel {
     root.rotation.x += bump * 0.03;
 
     const { out, direction, rack } = animateMagParts(gun, progress);
+    // Weapons with an unusual layout add their own motion on top of the standard reload.
+    gun.reloadPose?.(root, seg, pulse);
 
     const hand = gun.reloadHand;
     if (hand && direction) {
@@ -312,6 +382,10 @@ export class Viewmodel {
     if (gun.spin) {
       gun.spin.rotation.set(0, 0, 0);
       gun.spin.position.set(0, -0.06, 0);
+    }
+    this.idleT = (this.idleT || 0) + deltaTime;
+    if (gun.melee) {
+      knifeAnimation.hold?.(this.root, this.idleT, gun.spin);
     }
     if (this.swingT > 0) {
       this.swingT = Math.max(0, this.swingT - deltaTime * knifeAnimation.swingRate);
@@ -434,6 +508,10 @@ export class Viewmodel {
             ? (this.pumpT - 0.18) / 0.22
             : Math.max(0, 1 - (this.pumpT - 0.4) / 0.2);
       pistolGun.pump.position.z = blend * 0.11;
+      if (this.shellDue && this.pumpT > 0.3) {
+        this.shellDue = false;
+        this.eject(pistolGun, true);
+      }
       this.root.rotation.z += blend * 0.08;
       if (this.pumpT > 0.6) {
         this.pumpT = null;
@@ -455,10 +533,14 @@ export class Viewmodel {
       this.katanaLeft.visible = this.katanaArm2.visible = !away;
     }
 
+    this.updateCasings(deltaTime);
     if (this.flashT > 0) {
       this.flashT -= deltaTime;
       this.flash.visible = this.flashT > 0;
     }
+    this.flashLight.position.copy(this.flash.position);
+    this.flashLight.intensity =
+      Math.max(0, this.flashT / FLASH_TIME) * (gun.silenced ? 0.04 : 0.22);
   }
 
   placeArm(gun, arm, direction, positionZ) {
@@ -479,6 +561,7 @@ export class Viewmodel {
   }
 
   render(renderer) {
+    applyMetalEnv(this.scene, renderer, 1);
     renderer.render(this.scene, this.camera);
   }
 }

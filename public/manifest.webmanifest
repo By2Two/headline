@@ -1,0 +1,12 @@
+{
+  "name": "Headline",
+  "short_name": "Headline",
+  "description": "Multiplayer first-person shooter that runs in the browser.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0d1012",
+  "theme_color": "#0d1012",
+  "icons": [{ "src": "./favicon.png", "sizes": "any", "type": "image/png", "purpose": "any" }]
+}

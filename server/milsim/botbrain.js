@@ -3,7 +3,7 @@ import { milClass, VEHICLES, ROCKET } from '../../shared/milsim/config.js';
 import { SURF, surfaceAt } from '../../shared/milsim/terrain.js';
 import { clearLineMil } from '../../shared/milsim/world.js';
 import { dropAt } from '../../shared/milsim/ballistics.js';
-import { weaponRange, friendInLine } from './botsense.js';
+import { weaponRange, friendInLine, fireStyle } from './botsense.js';
 
 export const RAVEN = {
   easy: {
@@ -51,13 +51,40 @@ export const RAVEN = {
 };
 const paramsOf = (bot) => RAVEN[bot.skill] ?? RAVEN.normal;
 
+// What keeps a bot believable at range: how far it notices people (spotM), how tightly its shots
+// group (spread, radians) and how long its bursts run.
+const HUMAN = {
+  easy: { spotM: 110, spread: 0.013, burst: 2 },
+  normal: { spotM: 150, spread: 0.008, burst: 3 },
+  hard: { spotM: 200, spread: 0.005, burst: 4 },
+};
+const humanOf = (bot) => HUMAN[bot.skill] ?? HUMAN.normal;
+const SHOT_REVEAL = 1.6;
+const STILL_SPOT = 0.4;
+const HEAR_STEPS_M = 9;
+const HEAR_STEPS_SPEED = 2.5;
+
+// Magnified optics see further and hold steadier.
+function opticReach(bot) {
+  const optic = bot.kit?.primary?.optic;
+  if (bot.weapon !== bot.slots?.[0]) {
+    return 1;
+  }
+  if (MW[bot.weapon]?.class === 'sniper' || optic === 'scope8' || optic === 'scope12') {
+    return 2;
+  }
+  return optic === 'acog' || MW[bot.weapon]?.scope ? 1.35 : 1;
+}
+
+const gauss = () =>
+  Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(Math.random() * Math.PI * 2);
+
 const TARGET_TICK_MS = 500;
 const CANDIDATES_PER_TICK = 3;
 const TRACK_TICK_MS = 200;
 const SCAN_MIN_MS = 800;
 const SCAN_MAX_MS = 3000;
 const DOWNED_TARGET_PENALTY_M = 30;
-const FOG_DENSITY = 1 / 650;
 const FOV_MIN_DOT = 0.1;
 const SQUAD_SHARE_M = 150;
 const HIGHLIGHT_MS = 1500;
@@ -132,6 +159,8 @@ export function brainOf(bot) {
     takingFireUntil: 0,
     takingFireDir: null,
     pendingFire: [],
+    burstLeft: 0,
+    burstPauseUntil: 0,
     sprintUntil: 0,
     sprintCooldownUntil: 0,
     lastSeen: null,
@@ -220,21 +249,29 @@ export function canSee(room, bot, other, now, considerFov = false) {
   const facing = dirOf(brain.faceYaw, brain.facePitch);
   const alignment = dot(direction, facing);
   let chance = 1;
+  let heard = false;
   if (brain.target !== other) {
-    const fog = Math.exp(-Math.pow(distance * FOG_DENSITY, 2));
-    chance = alignment * fog * fog;
-    if (isHighlighted(other, now)) {
-      chance *= 2;
-    } else if (Math.hypot(body.velocity[0], body.velocity[2]) < STANDING_STILL_SPEED) {
-      chance = Math.max(0, chance) ** 2;
+    const highlighted = isHighlighted(other, now);
+    const speed = Math.hypot(body.velocity[0], body.velocity[2]);
+    const reach =
+      humanOf(bot).spotM *
+      opticReach(bot) *
+      (highlighted ? SHOT_REVEAL : 1) *
+      (body.vehicle ? SEATED_SPOT_MULTIPLIER : 1);
+    const falloff = Math.exp(-((distance / reach) ** 2));
+    chance = alignment * falloff * falloff * (body.vehicle ? 1 : concealment(other));
+    if (!highlighted && speed < STANDING_STILL_SPEED) {
+      chance *= STILL_SPOT;
     }
-    chance *=
-      paramsOf(bot).visibility * (body.vehicle ? SEATED_SPOT_MULTIPLIER : concealment(other));
+    if (distance < HEAR_STEPS_M && speed > HEAR_STEPS_SPEED) {
+      heard = true;
+      chance = Math.max(chance, 0.6);
+    }
   }
   if (Math.random() >= chance) {
     return false;
   }
-  if (considerFov && !isHighlighted(other, now) && alignment <= FOV_MIN_DOT) {
+  if (considerFov && !heard && !isHighlighted(other, now) && alignment <= FOV_MIN_DOT) {
     return false;
   }
   const spread = body.vehicle
@@ -276,6 +313,7 @@ function setTarget(room, bot, other, now, api) {
   ];
   brain.acquireStart = now;
   brain.acquireMs = Math.max(1, (player.acquireBaseS + player.acquirePerMS * distance) * 1000);
+  brain.burstLeft = 0;
   brain.sprintUntil = 0;
   const slot = effectiveWeapon(bot, body, distance);
   if (slot >= 0 && bot.weapon !== slot) {
@@ -360,7 +398,10 @@ function targetTick(room, bot, now, api) {
         continue;
       }
       const distance = Math.hypot(shared.pos[0] - bot.pos[0], shared.pos[2] - bot.pos[2]);
-      if (effectiveWeapon(bot, targetBody(room, shared), distance) >= 0) {
+      if (
+        distance < humanOf(bot).spotM * opticReach(bot) * 1.5 &&
+        effectiveWeapon(bot, targetBody(room, shared), distance) >= 0
+      ) {
         setTarget(room, bot, shared, now, api);
         break;
       }
@@ -593,6 +634,35 @@ function weaponTick(room, bot, now, api) {
   return next;
 }
 
+// Angular error of one shot. Running, a moving target and incoming fire all open the group up.
+function shotSpread(bot, body, context, now) {
+  let spread = humanOf(bot).spread / (opticReach(bot) > 1 ? opticReach(bot) * 0.8 : 1);
+  if ((context.speed || 0) > 0.5) {
+    spread *= 1.5;
+  } else if (bot.crouch || bot.prone) {
+    spread *= 0.8;
+  }
+  if (Math.hypot(body.velocity[0], body.velocity[2]) > 3) {
+    spread *= 1.4;
+  }
+  if (isTakingFire(bot, now)) {
+    spread *= 1.5;
+  }
+  return spread * (1 + brainOf(bot).fatigue);
+}
+
+function scatter(direction, spread) {
+  const side = normalize(cross(direction, [0, 1, 0]));
+  const upVector = cross(direction, side);
+  const offsetSide = gauss() * spread;
+  const offsetUp = gauss() * spread;
+  return normalize([
+    direction[0] + side[0] * offsetSide + upVector[0] * offsetUp,
+    direction[1] + side[1] * offsetSide + upVector[1] * offsetUp,
+    direction[2] + side[2] * offsetSide + upVector[2] * offsetUp,
+  ]);
+}
+
 export function noticeShot(room, shooter, origin, direction, now) {
   if (!direction) {
     return;
@@ -710,11 +780,27 @@ export function brainUpdate(room, bot, now, deltaTime, api, context) {
     now >= bot.nextFire &&
     !bot.reloading &&
     bot.inv.loaded[bot.weapon]?.n > 0 &&
-    now > bot.readyAt
+    now > bot.readyAt &&
+    now >= brain.burstPauseUntil
   ) {
+    // Fire in bursts that get shorter with distance, then pause to re-aim, like a person does.
     const eye = eyeOf(bot);
-    const direction = aimDirection(bot, now);
+    const body = targetBody(room, brain.target);
+    const distance = Math.hypot(
+      body.point[0] - eye[0],
+      body.point[1] - eye[1],
+      body.point[2] - eye[2],
+    );
+    const style = fireStyle(MW[bot.weapon], distance, humanOf(bot));
+    if (brain.burstLeft <= 0) {
+      brain.burstLeft = style.burst;
+    }
+    const direction = scatter(aimDirection(bot, now), shotSpread(bot, body, context, now));
     api.shoot(room, bot, { w: bot.weapon, o: eye, d: direction, rt: now - 100 }, now);
+    brain.burstLeft--;
+    if (brain.burstLeft <= 0) {
+      brain.burstPauseUntil = now + style.pause * rand(0.8, 1.4);
+    }
   }
   return !!brain.target;
 }

@@ -1924,18 +1924,26 @@ function explode(room, at, origin, owner, width, skipVeh = null) {
       other.pos[1] + (other.prone || other.downed ? 0.3 : 1),
       other.pos[2],
     ];
-    const distance = dist3(at, chest);
+    // Distance to the nearest part of the body: a blast at someone's feet is point blank.
+    const low = other.prone || other.downed;
+    const nearestY = Math.min(
+      Math.max(at[1], other.pos[1] + 0.1),
+      other.pos[1] + (low ? 0.4 : other.crouch ? 1.1 : 1.7),
+    );
+    const distance = dist3(at, [other.pos[0], nearestY, other.pos[2]]);
     if (distance > origin.radius || other.veh) {
       continue;
     }
-    if (distance > 0.6 && !clearLineMil(mil.world, at, chest)) {
+    if (dist3(at, chest) > 0.6 && !clearLineMil(mil.world, at, chest)) {
       continue;
     }
-    const damage =
-      origin.dmg *
-      Math.pow(1 - distance / origin.radius, 1.3) *
-      (1 - vestOf(other.kit).prot * 0.4) *
-      (other.prone ? 0.6 : 1);
+    const pointBlank = distance < Math.min(2.4, origin.radius * 0.25);
+    const damage = pointBlank
+      ? Math.max(origin.dmg, 250)
+      : origin.dmg *
+        Math.pow(1 - distance / origin.radius, 1.3) *
+        (1 - vestOf(other.kit).prot * 0.4) *
+        (other.prone ? 0.6 : 1);
     if (damage >= 1) {
       hurtPlayer(room, owner, other, damage, 'body', at, width);
     }

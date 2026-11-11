@@ -14,7 +14,7 @@ export const SENSE = {
     memory: 6000,
     lead: 0.35,
     ballistic: 0.45,
-    sight: 380,
+    sight: 240,
     turn: 2.5,
   },
   normal: {
@@ -27,7 +27,7 @@ export const SENSE = {
     memory: 10000,
     lead: 0.65,
     ballistic: 0.75,
-    sight: 520,
+    sight: 320,
     turn: 4,
   },
   hard: {
@@ -40,7 +40,7 @@ export const SENSE = {
     memory: 15000,
     lead: 0.85,
     ballistic: 0.92,
-    sight: 680,
+    sight: 420,
     turn: 6,
   },
 };
@@ -55,22 +55,24 @@ export function weaponRange(weapon, bot) {
   }
   const weaponClass = weapon.class;
   const scoped = !!weapon.scope || ['acog', 'scope8', 'scope12'].includes(bot?.kit?.primary?.optic);
+  // [comfortable, maximum] engagement distance. Past the maximum a bot holds fire, the way a
+  // player with iron sights does not bother shooting at a dot on the horizon.
   if (weapon.slot === 'secondary' || weaponClass === 'pistol') {
-    return [30, 50];
+    return [25, 45];
   }
   if (weaponClass === 'shotgun') {
-    return [20, 35];
+    return [15, 30];
   }
   if (weaponClass === 'smg') {
-    return [70, 110];
+    return [50, 90];
   }
   if (weaponClass === 'sniper') {
-    return [500, 850];
+    return [300, 600];
   }
   if (weaponClass === 'mg') {
-    return [300, 550];
+    return [160, 300];
   }
-  return scoped ? [300, 500] : [200, 380];
+  return scoped ? [170, 300] : [110, 200];
 }
 
 export function fireStyle(weapon, distance, skill) {

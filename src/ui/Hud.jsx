@@ -408,6 +408,28 @@ export default function Hud({ hud, engine, cross }) {
           className={`hitmarker ${hud.hit.head ? 'head' : ''} ${hud.hit.kill ? 'kill' : ''}`}
         />
       )}
+      {hud.hit && hud.hit.dmg > 0 && (
+        <div key={`d${hud.hit.n}`} className={`hitdmg ${hud.hit.head ? 'head' : ''}`}>
+          {Math.round(hud.hit.dmg)}
+        </div>
+      )}
+      {!hud.alive && hud.deathBy && (
+        <div className="death-recap">
+          {hud.deathBy.self ? (
+            <b>You killed yourself</b>
+          ) : (
+            <>
+              <span>Killed by</span>
+              <b className={hud.deathBy.team === 1 ? 'ct' : 't'}>{hud.deathBy.name}</b>
+              <em>
+                {weaponName(hud.deathBy.weapon)}
+                {hud.deathBy.head ? ' · headshot' : ''}
+                {hud.deathBy.distance !== null ? ` · ${hud.deathBy.distance} m` : ''}
+              </em>
+            </>
+          )}
+        </div>
+      )}
 
       {hud.damage.map((damage) => (
         <div key={damage.id} className="dmg" style={{ transform: `rotate(${damage.angle}deg)` }}>

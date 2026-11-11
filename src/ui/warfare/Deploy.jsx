@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { applyMetalEnv } from '../../game/envMap.js';
 import {
   CLASSES,
   CLASS_IDS,
@@ -71,6 +72,7 @@ function WeaponPreview({ kit }) {
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     const scene = new THREE.Scene();
+    applyMetalEnv(scene, renderer);
     scene.add(new THREE.HemisphereLight(0xffffff, 0x404050, 1.7));
     const key = new THREE.DirectionalLight(0xffffff, 2.4);
     key.position.set(1.5, 3, 4);
@@ -167,7 +169,7 @@ function WeaponPreview({ kit }) {
     if (!weapon || !build) {
       return;
     }
-    const built = build(false);
+    const built = build(false, true);
     const group = built.group;
     const optic = builtInOptic(weapon, kit.primary.optic) || kit.primary.optic;
     attachOptic(group, optic, { muzzleZ: built.muzzle.z, builtIn: !!builtInOptic(weapon) });

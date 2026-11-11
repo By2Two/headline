@@ -113,6 +113,11 @@ export function milBotKit(team, classId = 'assault') {
   );
 }
 
+// Marksmen cover the objective from a distance, machine gunners guard the flags the team
+// already owns, everyone else pushes.
+const roleOfClass = (classId) =>
+  classId === 'sniper' ? 'overwatch' : classId === 'support' ? 'defend' : 'fight';
+
 export function pickBotRoles(room) {
   for (const team of [0, 1]) {
     const bots = [...room.players.values()]
@@ -121,7 +126,7 @@ export function pickBotRoles(room) {
     const nLogi = bots.length >= 5 ? Math.max(1, Math.round(bots.length * 0.1)) : 0;
     bots.forEach((bot, index) => {
       const classId = index < nLogi ? 'engineer' : CLASS_CYCLE[index % CLASS_CYCLE.length];
-      const role = index < nLogi ? 'logi' : 'fight';
+      const role = index < nLogi ? 'logi' : roleOfClass(classId);
       if (bot.cls !== classId || bot.role !== role) {
         bot.cls = classId;
         bot.role = role;
@@ -471,6 +476,10 @@ function walkTo(room, bot, now, targetX, targetZ, out, sprintFar = true, options
 }
 
 function freeSeat(transport, bot) {
+  const flightPhase = transport.botFly?.phase;
+  if (flightPhase === 'unload' || flightPhase === 'return') {
+    return -1;
+  }
   const target = VEH_GUNS[transport.type];
   if (
     target &&
@@ -659,11 +668,76 @@ const shouldGoto = (node, team) =>
     ? false
     : (node.owner !== team && node.capturable) || (node.owner === team && node.contested);
 
+const OVERWATCH_M = [50, 110];
+const COVER_HOLD_MS = [4000, 8000];
+const COVER_FIGHT_EXTRA_MS = 12000;
+const CAPTURE_HOLD_MS = [5000, 10000];
+const DEFEND_HOLD_MS = [15000, 30000];
+const OVERWATCH_HOLD_MS = [25000, 45000];
+const NO_PROGRESS_MS = 10000;
+const NO_PROGRESS_M = 3;
+const between = ([low, high]) => low + Math.random() * (high - low);
+
+// A spot outside the flag, on our side of it, where a marksman can watch the objective.
+function overwatchPoint(bot, node) {
+  const base = ownBase(bot);
+  const toward = Math.atan2(base.z - node.z, base.x - node.x) + (Math.random() - 0.5) * 1.4;
+  const radius = node.r + between(OVERWATCH_M);
+  return [node.x + Math.cos(toward) * radius, node.z + Math.sin(toward) * radius];
+}
+
+// The flag we own that sits closest to one we do not: the one worth guarding.
+function frontlineNode(nodes, team) {
+  const own = nodes.filter((node) => !node.isBase && node.owner === team);
+  const contested = own.filter((node) => node.contested);
+  if (contested.length) {
+    return contested[Math.floor(Math.random() * contested.length)];
+  }
+  const hostile = nodes.filter((node) => !node.isBase && node.owner !== team);
+  let best = null;
+  let bestDistance = Infinity;
+  for (const node of own) {
+    for (const other of hostile) {
+      const distance = dist2(node.x, node.z, other.x, other.z);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = node;
+      }
+    }
+  }
+  return best;
+}
+
+// Stop, take cover and watch the direction the enemy is most likely to come from.
+function holdHere(room, bot, nodes, now, holdMs) {
+  let threat = enemyBase(bot);
+  let bestDistance = Infinity;
+  for (const node of nodes) {
+    if (node.isBase || node.owner === bot.team) {
+      continue;
+    }
+    const distance = dist2(node.x, node.z, bot.pos[0], bot.pos[2]);
+    if (distance > 25 && distance < bestDistance) {
+      bestDistance = distance;
+      threat = node;
+    }
+  }
+  const deltaX = threat.x - bot.pos[0];
+  const deltaZ = threat.z - bot.pos[2];
+  const length = Math.hypot(deltaX, deltaZ) || 1;
+  digInTowards(room, bot, [deltaX / length, 0, deltaZ / length], now, holdMs);
+  bot.bot.heldHere = true;
+}
+
 function attackNode(room, bot, node, now) {
   const state = bot.bot;
   state.targetNode = node.id;
   if (!node.isBase) {
     state.goal = node.id;
+  }
+  if (bot.role === 'overwatch' && !node.isBase && node.owner !== bot.team) {
+    const [positionX, positionZ] = overwatchPoint(bot, node);
+    return moveTo(room, bot, positionX, positionZ, now);
   }
   const angle = Math.random() * Math.PI * 2;
   const radius = Math.sqrt(Math.random()) * node.r * (node.isBase ? 0.3 : 0.6);
@@ -671,6 +745,12 @@ function attackNode(room, bot, node, now) {
 }
 
 function newAttackOrder(room, bot, nodes, now) {
+  if (bot.role === 'defend') {
+    const guard = frontlineNode(nodes, bot.team);
+    if (guard) {
+      return attackNode(room, bot, guard, now);
+    }
+  }
   const closest = closestNode(nodes, bot);
   if (closest.owner !== bot.team && closest.capturable) {
     return attackNode(room, bot, closest, now);
@@ -711,6 +791,8 @@ function leaveCover(room, bot) {
 function moveTo(room, bot, positionX, positionZ, now) {
   const state = bot.bot;
   leaveCover(room, bot);
+  state.heldHere = false;
+  state.progress = null;
   state.gotoPoint = [positionX, positionZ];
   state.footPath = [[positionX, positionZ]];
   state.footPathIndex = 0;
@@ -719,10 +801,11 @@ function moveTo(room, bot, positionX, positionZ, now) {
   state.footPathSince = now;
 }
 
-function digInTowards(room, bot, direction, now) {
+function digInTowards(room, bot, direction, now, holdMs = between(COVER_HOLD_MS)) {
   const state = bot.bot;
   leaveCover(room, bot);
   state.dugIn = true;
+  state.coverUntil = now + holdMs;
   state.hasPath = false;
   state.coverFacing = [direction[0], direction[2]];
   const threat = {
@@ -801,6 +884,14 @@ function ravenOrders(room, bot, now) {
     }
     return;
   }
+  if (state.dugIn) {
+    // Cover is a pause, not a destination: once the shooting stops, get moving again.
+    const holdUntil = (state.coverUntil || 0) + (hasTarget(bot) ? COVER_FIGHT_EXTRA_MS : 0);
+    if (now < holdUntil) {
+      return;
+    }
+    leaveCover(room, bot);
+  }
   const atBase =
     dist2(ownBase(bot).x, ownBase(bot).z, bot.pos[0], bot.pos[2]) < ownBase(bot).r + 40;
   if (atBase && !state.targetVehicle && !state.dugIn) {
@@ -812,17 +903,49 @@ function ravenOrders(room, bot, now) {
   }
   const closest = closestNode(nodes, bot);
   const target = nodes.find((node) => node.id === state.targetNode);
-  if (state.targetNode !== closest.id && shouldGoto(closest, bot.team)) {
+  const arrived = !state.hasPath && !state.targetVehicle;
+  const guarding =
+    bot.role === 'defend' &&
+    target &&
+    !target.isBase &&
+    target.owner === bot.team &&
+    state.targetNode === closest.id &&
+    !shouldGoto(closest, bot.team);
+  if (guarding) {
+    // Hold a spot on our flag, then shift to another (or to wherever the front line moved).
+    if (arrived) {
+      if (state.heldHere) {
+        newAttackOrder(room, bot, nodes, now);
+      } else {
+        holdHere(room, bot, nodes, now, between(DEFEND_HOLD_MS));
+      }
+    }
+  } else if (state.targetNode !== closest.id && shouldGoto(closest, bot.team)) {
     attackNode(room, bot, closest, now);
   } else if (state.targetNode === closest.id && !shouldGoto(closest, bot.team)) {
     newAttackOrder(room, bot, nodes, now);
-  } else if (state.dugIn || (!state.hasPath && !state.targetVehicle)) {
-    const vehicle = !state.dugIn && nearbyVehicleWithSeat(room, bot, now);
+  } else if (arrived) {
+    const wanted = target && shouldGoto(target, bot.team);
+    const onPoint =
+      wanted &&
+      (bot.role === 'overwatch' || dist2(target.x, target.z, bot.pos[0], bot.pos[2]) < target.r);
+    if (onPoint && !state.heldHere) {
+      // On the objective: take a knee and cover it for a moment instead of jogging in circles.
+      holdHere(
+        room,
+        bot,
+        nodes,
+        now,
+        between(bot.role === 'overwatch' ? OVERWATCH_HOLD_MS : CAPTURE_HOLD_MS),
+      );
+      return;
+    }
+    const vehicle = nearbyVehicleWithSeat(room, bot, now);
     if (vehicle) {
       state.targetVehicle = vehicle.id;
       return;
     }
-    if (!target || !shouldGoto(target, bot.team)) {
+    if (!wanted) {
       newAttackOrder(room, bot, nodes, now);
     } else {
       attackNode(room, bot, target, now);
@@ -977,6 +1100,15 @@ function ravenFight(room, bot, now, skill, api, out) {
     return;
   }
   if (state.hasPath) {
+    const progress = (state.progress ||= { x: bot.pos[0], z: bot.pos[2], at: now });
+    if (hasTarget(bot) || dist2(progress.x, progress.z, bot.pos[0], bot.pos[2]) > NO_PROGRESS_M) {
+      state.progress = { x: bot.pos[0], z: bot.pos[2], at: now };
+    } else if (now - progress.at > NO_PROGRESS_MS) {
+      state.hasPath = false;
+      state.heldHere = true;
+      state.progress = null;
+      return;
+    }
     followPath(room, bot, now, out);
     if (out.fwd) {
       const push = localAvoidance(room, bot);
@@ -1386,7 +1518,7 @@ function vehicleStuck(room, bot, vehicle, now, api) {
   return false;
 }
 
-const RIDER_WAIT_MAX_MS = 30000;
+const RIDER_WAIT_MAX_MS = 10000;
 const PLAYER_WAIT_M = 25;
 function seatsFree(vehicle) {
   return vehicle.seats.filter((sector, index) => index > 0 && !sector).length;
@@ -1652,7 +1784,7 @@ export function updateMilBot(room, bot, now, deltaTime, api) {
           : (vehicle.watch = { id: bot.id, x: vehicle.x, z: vehicle.z, t: now });
       if (dist2(vehicle.x, vehicle.z, watch.x, watch.z) > 6) {
         Object.assign(watch, { x: vehicle.x, z: vehicle.z, t: now });
-      } else if (now - watch.t > 25000) {
+      } else if (now - watch.t > 14000) {
         vehicle.watch = null;
         vehicle.botDrive = null;
         vehicle.botInput = { thr: 0, steer: 0, brake: true };

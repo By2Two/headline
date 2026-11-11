@@ -1,4 +1,5 @@
 import { WORLD_Q } from './worldRender.js';
+import { setCharacterDetail } from '../character.js';
 
 export const PRESETS = {
   low: {
@@ -133,6 +134,8 @@ export function applyQuality(engine) {
     });
     sun.shadow.camera.updateProjectionMatrix();
   }
+  engine.effects?.setLightBudget(engine.lightBudget());
+  setCharacterDetail(quality.shadowMap >= 2048);
   WORLD_Q.terrain.splice(0, 2, ...quality.terrain);
   WORLD_Q.trees.splice(0, 2, ...quality.trees);
   if (userData?.lod) {

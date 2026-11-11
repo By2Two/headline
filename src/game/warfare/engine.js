@@ -102,6 +102,7 @@ import {
   isGunner,
   SEATS,
   VEH_GUNS,
+  GEARS,
   SHELLS,
   seatRole,
 } from '../../../shared/warfare/config.js';
@@ -115,8 +116,20 @@ import { PerfHud } from './perfHud.js';
 import { registerMilBuilders, MIL_BUILDERS, attachGear, buildBinos } from './items.js';
 import { applyMilGear, attachOptic, setScopeTexture } from './gear.js';
 import { BUILDERS } from '../guns.js';
+import { applyMetalEnv } from '../envMap.js';
 
 const MOUSE_LOCK_SETTLE_MS = 80;
+// How far the gunner's aim may run ahead of a slow turret before it is held back.
+const TURRET_LEAD_RAD = 1.0;
+const VAPOR_POINTS = 160;
+const VAPOR_FADE_S = 1.8;
+// Engine revs for the sound: speed within the current gear, so the pitch drops on each upshift.
+const engineRevs = (speed, topSpeed, gear) =>
+  Math.min(
+    1,
+    0.18 +
+      (0.82 * Math.abs(speed || 0)) / ((topSpeed || 30) * (GEARS[gear >= 1 ? gear : 1]?.v || 1)),
+  );
 
 registerMilBuilders();
 
@@ -514,6 +527,10 @@ export class WarfareEngine extends Engine {
     } catch {
       retry();
     }
+  }
+
+  lightBudget() {
+    return (this.gfx?.particles ?? 1) < 0.6 ? 0 : 2;
   }
 
   applyGfx() {
@@ -2115,7 +2132,11 @@ export class WarfareEngine extends Engine {
           [state.x, state.y + 1.5, state.z],
           ear,
           definition.kind === 'heli' ? state.rotor : 1,
-          Math.min(1, Math.abs(state.v || 0) / (definition.vmax || 30)),
+          engineRevs(
+            state.v,
+            definition.vmax,
+            this.myVeh?.id === structure.id && this.myVeh.seat === 0 ? this.gear : structure.gear,
+          ),
           inside && !this.tp,
           inside ? 0 : radial,
         );
@@ -2264,6 +2285,8 @@ export class WarfareEngine extends Engine {
         this.world,
         others,
       );
+      // The gearbox is automatic here; report the gear it picked.
+      this.gear = vehicle.gear || 1;
     }
     if (impact > 6) {
       this.shake = Math.max(this.shake, Math.min(1, impact / 25));
@@ -2845,6 +2868,13 @@ export class WarfareEngine extends Engine {
           : clamp(this.fl.p - deltaY, this.tp ? -0.9 : -1.2, this.tp ? 0.5 : 1.2);
       if (this.gunnerOn && this.gunDef.yawLimit && !this.tp) {
         this.fl.y = clamp(this.fl.y, -this.gunDef.yawLimit, this.gunDef.yawLimit);
+      }
+      if (this.gunnerOn && !this.tp) {
+        // A heavy turret turns slower than the mouse. If the aim got more than half a turn ahead,
+        // the turret took the short way round, which is the opposite direction: it looked like it
+        // was spinning on its own. Keep the aim within reach of where the gun actually points.
+        this.fl.y =
+          this.tCur.y + clamp(wrap(this.fl.y - this.tCur.y), -TURRET_LEAD_RAD, TURRET_LEAD_RAD);
       }
     } else {
       this.yaw -= deltaX;
@@ -3824,7 +3854,7 @@ export class WarfareEngine extends Engine {
           center,
           weapon,
           true,
-          !!ammo.tracer || (belt && this.shotCount % 3 === 0),
+          !!ammo.tracer || weapon.class === 'sniper' || (belt && this.shotCount % 3 === 0),
           ammo.v || 1,
           platform,
           [muzzle.x, muzzle.y, muzzle.z],
@@ -3928,6 +3958,8 @@ export class WarfareEngine extends Engine {
       local,
       tracer,
       cracked: local,
+      // Your own sniper rounds leave a vapour trail so you can read the arc and the miss.
+      vapor: !!local && weapon?.class === 'sniper',
       mesh: null,
       halo: null,
       drawOffset: drawFrom
@@ -3946,13 +3978,64 @@ export class WarfareEngine extends Engine {
         this.scene.add(box.halo);
       }
     }
+    if (box.vapor && box.mesh) {
+      box.trail = this.newVapor();
+    }
     this.bulletsFx.push(box);
     if (this.bulletsFx.length > 260) {
       this.killBullet(this.bulletsFx.shift());
     }
   }
 
+  newVapor() {
+    const positions = new Float32Array(VAPOR_POINTS * 3);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setDrawRange(0, 0);
+    const line = new THREE.Line(
+      geometry,
+      new THREE.LineBasicMaterial({
+        color: 0xf2f4f6,
+        transparent: true,
+        opacity: 0.6,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    line.frustumCulled = false;
+    this.scene.add(line);
+    return { line, positions, count: 0 };
+  }
+
+  growVapor(trail, positionX, positionY, positionZ) {
+    if (trail.count >= VAPOR_POINTS) {
+      return;
+    }
+    trail.positions.set([positionX, positionY, positionZ], trail.count * 3);
+    trail.count++;
+    trail.line.geometry.setDrawRange(0, trail.count);
+    trail.line.geometry.attributes.position.needsUpdate = true;
+  }
+
+  fadeVapor(deltaTime) {
+    this.vaporFading = (this.vaporFading || []).filter((trail) => {
+      trail.t += deltaTime;
+      if (trail.t >= VAPOR_FADE_S) {
+        this.scene.remove(trail.line);
+        trail.line.geometry.dispose();
+        trail.line.material.dispose();
+        return false;
+      }
+      trail.line.material.opacity = 0.6 * (1 - trail.t / VAPOR_FADE_S) ** 2;
+      return true;
+    });
+  }
+
   killBullet(box) {
+    if (box.trail) {
+      (this.vaporFading ||= []).push({ line: box.trail.line, t: 0 });
+      box.trail = null;
+    }
     if (box.mesh) {
       this.scene.remove(box.mesh);
     }
@@ -3963,6 +4046,7 @@ export class WarfareEngine extends Engine {
   }
 
   updateBulletsFx(deltaTime) {
+    this.fadeVapor(deltaTime);
     const cam = this.camera.position;
     const steps = Math.max(1, Math.round(deltaTime / BULLET_DT));
     this.bulletsFx = this.bulletsFx.filter((box) => {
@@ -4004,6 +4088,24 @@ export class WarfareEngine extends Engine {
           if (impactDistance < 900) {
             this.hitDust(hit, impactDistance);
           }
+          if (box.vapor) {
+            // A bright splash where your round landed, sized to stay visible at range.
+            this.effects.glow.spawn({
+              x: hit.point[0],
+              y: hit.point[1] + 0.1,
+              z: hit.point[2],
+              vx: 0,
+              vy: 0.6,
+              vz: 0,
+              life: 0.5,
+              size: clamp(impactDistance * 0.004, 0.3, 2.2),
+              sizeEnd: clamp(impactDistance * 0.0015, 0.1, 0.8),
+              r: 1,
+              g: 0.85,
+              b: 0.6,
+              alpha: 0.9,
+            });
+          }
           if (ricochet(box, entry, hit)) {
             if (impactDistance < 60) {
               this.audio._noise?.({ dur: 0.18, freq: 2600, type: 'bandpass', q: 3, gain: 0.12 });
@@ -4030,9 +4132,14 @@ export class WarfareEngine extends Engine {
           0.2,
           Math.min(supplyPoint * (box.tracer ? 0.045 : 0.02), box.tracer ? 40 : 12, flown),
         );
+        // Size the streak and its glow for the view the player is actually looking through.
+        // Sized for the main camera, they came out some thirty times too big in a scope and
+        // washed the whole lens white.
         const pixelSize =
-          (distance * 2 * Math.tan((this.camera.fov * DEGREES_TO_RADIANS) / 2)) /
-          Math.max(1, this.renderer.domElement.height);
+          this.scopeShown && this.scopeCam
+            ? (distance * 2 * Math.tan((this.scopeCam.fov * DEGREES_TO_RADIANS) / 2)) / SCOPE_RT_PX
+            : (distance * 2 * Math.tan((this.camera.fov * DEGREES_TO_RADIANS) / 2)) /
+              Math.max(1, this.renderer.domElement.height);
         const tracerWidth = box.tracer
           ? Math.max(0.025, pixelSize * 3.5)
           : box.local
@@ -4056,7 +4163,10 @@ export class WarfareEngine extends Engine {
         box.mesh.matrixWorldNeedsUpdate = true;
         if (box.halo) {
           box.halo.position.set(rotationX, rotationY, rotationZ);
-          box.halo.scale.setScalar(Math.max(0.12, pixelSize * 9));
+          box.halo.scale.setScalar(Math.max(0.12, pixelSize * (box.vapor ? 16 : 9)));
+        }
+        if (box.trail) {
+          this.growVapor(box.trail, rotationX, rotationY, rotationZ);
         }
       }
       return true;
@@ -5850,7 +5960,7 @@ export class WarfareEngine extends Engine {
     const scopeCamera = this.scopeCam;
     this.camera.getWorldPosition(scopeCamera.position);
     this.camera.getWorldQuaternion(scopeCamera.quaternion);
-    scopeCamera.fov = SCOPE_APPARENT_FOV / Math.max(1, zoom);
+    scopeCamera.fov = SCOPE_APPARENT_FOV / Math.max(1, Number.isFinite(zoom) ? zoom : 8);
     scopeCamera.far = this.camera.far;
     scopeCamera.updateProjectionMatrix();
     scopeCamera.updateMatrixWorld(true);
@@ -5871,6 +5981,7 @@ export class WarfareEngine extends Engine {
     result.info.reset();
     result.clear();
     if (!this.joined || !this.world) {
+      applyMetalEnv(this.lobby.scene, result);
       result.render(this.lobby.scene, this.lobby.camera);
       return;
     }

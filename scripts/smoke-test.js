@@ -682,7 +682,8 @@ try {
       targetClient.find('respawn').pop()?.sl?.[3] === smI,
   );
   grenadierClient.send({ t: 'tp', p: [-14, 0, 6], y: 0 });
-  targetClient.send({ t: 'tp', p: [-14, 0, 2], y: 0 });
+  // Far enough from the blast to be hurt but survive: inside 2.4 m an HE now kills outright.
+  targetClient.send({ t: 'tp', p: [-14, 0, -2.5], y: 0 });
   grenadierClient.send({ t: 'switch', w: heI });
   await sleep(600);
   const grenadierEye = [-14, PLAYER.eye, 6];
@@ -707,12 +708,14 @@ try {
   check(
     'HE: explode e machuca quem está perto',
     !!heMsg && hurtB?.d > 20,
-    heMsg ? `(dano ${hurtB?.d} a ${Math.hypot(heMsg.p[0] + 14, heMsg.p[2] - 2).toFixed(1)} m)` : '',
+    heMsg
+      ? `(dano ${hurtB?.d} a ${Math.hypot(heMsg.p[0] + 14, heMsg.p[2] + 2.5).toFixed(1)} m)`
+      : '',
   );
   check('HE: só uma granada por vida', grenadierClient.find('nade').length === 1);
   targetClient.send({ t: 'switch', w: smI });
   await sleep(600);
-  const targetEye = [-14, PLAYER.eye, 2];
+  const targetEye = [-14, PLAYER.eye, -2.5];
   targetClient.send({ t: 'nade', w: smI, o: targetEye, d: [0, 0.2, -0.98] });
   await sleep(3000);
   check(

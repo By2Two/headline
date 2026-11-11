@@ -11,6 +11,9 @@ export const NADE = {
   heFuseMs: 1600,
   heRadius: 9,
   heDmg: 98,
+  // Inside this distance of any part of the body the blast kills outright, armour or not.
+  heLethal: 2.4,
+  heKill: 250,
   smokeMaxMs: 2500,
   smokeMs: 18000,
   smokeRadius: 4.2,

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { detailVehicle } from '../vehicleDetail.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { VEHICLES, SEATS } from '../../../shared/warfare/config.js';
 import { placeStructureModel, setStructModelMaterials, structureModel } from './structModels.js';
@@ -820,6 +821,7 @@ export function buildVehicle(type, team) {
     out.disc = disc;
     out.tailRotor = tail;
   }
+  detailVehicle(type, out, paint, definition);
   group.traverse((object) => {
     if (object.isMesh && object.material.vertexColors && !object.geometry.attributes.color) {
       const noise = object.geometry.attributes.position.count;

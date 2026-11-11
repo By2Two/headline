@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BUILDERS } from '../game/guns.js';
+import { applyMetalEnv } from '../game/envMap.js';
 import { applySkin, skinImagesPending } from '../game/skins.js';
 
 let renderer = null;
@@ -17,6 +18,7 @@ function setup() {
   });
   renderer.setClearColor(0x000000, 0);
   scene = new THREE.Scene();
+  applyMetalEnv(scene, renderer);
   scene.add(new THREE.HemisphereLight(0xffffff, 0x404050, 1.6));
   const key = new THREE.DirectionalLight(0xffffff, 2.4);
   key.position.set(1, 3, 4);
@@ -40,7 +42,7 @@ export function weaponThumb(weaponId, skinId = 'default', width = 256, height = 
     return '';
   }
   renderer.setSize(width, height, false);
-  const group = BUILDERS[weaponId](false).group;
+  const group = BUILDERS[weaponId](false, true).group;
   applySkin(group, skinId);
   group.rotation.set(0.12, Math.PI / 2, -0.08);
   group.updateMatrixWorld(true);

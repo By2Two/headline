@@ -15,6 +15,11 @@ const HITBOX_MAT = new THREE.MeshBasicMaterial({
   opacity: 0.8,
 });
 
+const MEAT = new THREE.MeshStandardMaterial({ color: 0x7a0c10, roughness: 0.55 });
+const MEAT_DARK = new THREE.MeshStandardMaterial({ color: 0x3f0507, roughness: 0.6 });
+const BONE = new THREE.MeshStandardMaterial({ color: 0xe2dccb, roughness: 0.6 });
+const NEAR_BLAST_M = 3.6;
+
 export class RemotePlayer {
   constructor(scene, id) {
     this.id = id;
@@ -47,6 +52,7 @@ export class RemotePlayer {
     this.flyOff = new THREE.Vector3();
     this.fly = null;
     this.gibbed = [];
+    this.stumps = [];
     this.ground = () => 0;
     scene.add(this.root);
   }
@@ -144,26 +150,170 @@ export class RemotePlayer {
       return null;
     }
 
-    const parent = hit.object.parent;
-    const nWorld = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
-    const inv = new THREE.Matrix4().copy(parent.matrixWorld).invert();
-    const local = parent.worldToLocal(hit.point.clone());
-    const nLocal = nWorld.transformDirection(inv);
-    const mesh = effects.wound(parent, local, nLocal);
-    mesh.userData.wound = true;
-    this.wounds.push(mesh);
-    if (this.wounds.length > 24) {
-      const old = this.wounds.shift();
-      old.parent?.remove(old);
+    const place = (impact, options) => {
+      const parent = impact.object.parent;
+      const nWorld = impact.face.normal.clone().transformDirection(impact.object.matrixWorld);
+      const inv = new THREE.Matrix4().copy(parent.matrixWorld).invert();
+      const local = parent.worldToLocal(impact.point.clone());
+      const mesh = effects.wound(parent, local, nWorld.transformDirection(inv), options);
+      mesh.userData.wound = true;
+      this.wounds.push(mesh);
+      return mesh;
+    };
+    const entry = place(hit);
+    // The round comes out the other side, and leaves a bigger hole there.
+    const exit = tryRay(
+      hit.point.clone().addScaledVector(currentDirection, 0.8),
+      currentDirection.clone().negate(),
+    );
+    if (exit?.face && exit.point.distanceTo(hit.point) > 0.1) {
+      place(exit, { exit: true });
     }
-    return mesh;
+    while (this.wounds.length > 28) {
+      this.dropWound(this.wounds.shift());
+    }
+    return entry;
+  }
+
+  dropWound(wound) {
+    wound.parent?.remove(wound);
+    for (const extra of wound.userData.extras || []) {
+      extra.parent?.remove(extra);
+    }
   }
 
   clearWounds() {
-    for (const weapon of this.wounds) {
-      weapon.parent?.remove(weapon);
+    for (const wound of this.wounds) {
+      this.dropWound(wound);
     }
     this.wounds = [];
+  }
+
+  // Raw flesh and bone left where a limb was torn off.
+  addStump(limb) {
+    const stump = new THREE.Group();
+    stump.position.set(limb.at[0], limb.at[1], limb.at[2]);
+    const meat = new THREE.Mesh(unit, MEAT);
+    meat.scale.set(limb.size[0], limb.size[1], limb.size[2]);
+    const core = new THREE.Mesh(unit, MEAT_DARK);
+    core.scale.set(limb.size[0] * 0.7, limb.size[1] * 0.7, limb.size[2] * 0.7);
+    core.position.set(limb.bone[0] * 0.012, limb.bone[1] * 0.012, limb.bone[2] * 0.012);
+    const bone = new THREE.Mesh(unit, BONE);
+    bone.scale.set(0.035, 0.035, 0.035);
+    bone.position.set(limb.bone[0] * 0.03, limb.bone[1] * 0.03, limb.bone[2] * 0.03);
+    stump.add(meat, core, bone);
+    stump.traverse((object) => (object.userData.wound = true));
+    limb.parent.add(stump);
+    this.stumps.push(stump);
+    return stump;
+  }
+
+  // Tears a limb off as flying gore and leaves a bleeding stump. Returns false if it is gone.
+  sever(effects, limb, center, factor) {
+    const live = limb.parts.filter((part) => part && part.visible);
+    if (!live.length) {
+      return false;
+    }
+    for (const part of live) {
+      part.updateWorldMatrix(true, true);
+      const clone = part.clone(true);
+      part.matrixWorld.decompose(clone.position, clone.quaternion, clone.scale);
+      const away = clone.position.clone().sub(center).setY(0).normalize();
+      effects.gib(
+        clone,
+        new THREE.Vector3(
+          away.x * (5 + Math.random() * 7) * factor,
+          (5 + Math.random() * 6) * factor,
+          away.z * (5 + Math.random() * 7) * factor,
+        ),
+        new THREE.Vector3(
+          (Math.random() - 0.5) * 18,
+          (Math.random() - 0.5) * 18,
+          (Math.random() - 0.5) * 18,
+        ),
+        this,
+      );
+      part.visible = false;
+      this.gibbed.push(part);
+    }
+    this.gibFx = effects;
+    const scratch = new THREE.Vector3();
+    const stump = this.addStump(limb);
+    effects.gush(() => (stump.parent ? stump.getWorldPosition(scratch) : null), 2.4, 0.9);
+    return true;
+  }
+
+  limbs() {
+    const rig = this.rig;
+    return [
+      {
+        parts: [rig.head],
+        parent: rig.torso,
+        at: [0, 0.625, 0],
+        size: [0.13, 0.035, 0.13],
+        bone: [0, 1, 0],
+      },
+      {
+        parts: [rig.arm[0], rig.arm[1], rig.gloves[0]],
+        parent: rig.torso,
+        at: [0.325, 0.47, 0],
+        size: [0.035, 0.12, 0.13],
+        bone: [1, 0, 0],
+      },
+      {
+        parts: [rig.arm[2], rig.arm[3], rig.gloves[1]],
+        parent: rig.torso,
+        at: [-0.325, 0.47, 0],
+        size: [0.035, 0.12, 0.13],
+        bone: [-1, 0, 0],
+      },
+      {
+        parts: [rig.legs[0].thigh],
+        parent: rig.pelvis,
+        at: [-0.12, -0.085, 0],
+        size: [0.17, 0.035, 0.19],
+        bone: [0, -1, 0],
+      },
+      {
+        parts: [rig.legs[1].thigh],
+        parent: rig.pelvis,
+        at: [0.12, -0.085, 0],
+        size: [0.17, 0.035, 0.19],
+        bone: [0, -1, 0],
+      },
+    ];
+  }
+
+  // A heavy round to the head takes it off: the head bursts instead of flying away whole.
+  popHead(effects) {
+    const head = this.limbs()[0];
+    if (!this.rig.head.visible) {
+      return;
+    }
+    const at = this.rig.head.getWorldPosition(new THREE.Vector3());
+    at.y += 0.12;
+    this.rig.head.visible = false;
+    this.gibbed.push(this.rig.head);
+    const scratch = new THREE.Vector3();
+    const stump = this.addStump(head);
+    effects.gush(() => (stump.parent ? stump.getWorldPosition(scratch) : null), 2.2, 1.1);
+    effects.bloodBurst(at, 0.7);
+    for (let index = 0; index < 7; index++) {
+      const chunk = new THREE.Mesh(unit, index % 3 ? MEAT : BONE);
+      chunk.scale.setScalar(0.03 + Math.random() * 0.045);
+      chunk.position.copy(at);
+      effects.gib(
+        chunk,
+        new THREE.Vector3(
+          (Math.random() - 0.5) * 6,
+          2 + Math.random() * 4,
+          (Math.random() - 0.5) * 6,
+        ),
+        new THREE.Vector3(Math.random() * 14, Math.random() * 14, Math.random() * 14),
+        this,
+      );
+    }
+    this.gibFx = effects;
   }
 
   bleedPoint(head) {
@@ -203,55 +353,29 @@ export class RemotePlayer {
     vector.normalize();
     const factor = power * Math.max(0.35, 1 - distance / 14);
     this.fly = { v: new THREE.Vector3(vector.x * 9 * factor, 5.5 * factor, vector.z * 9 * factor) };
-    if (!effects || factor < 0.45) {
+    const near = distance < NEAR_BLAST_M;
+    if (!effects || (!near && factor < 0.45)) {
       return;
     }
-    const rig = this.rig;
-    const parts = [];
-    if (Math.random() < 0.55 * factor) {
-      parts.push(rig.head);
+    // Close to the blast the body comes apart; further out it may lose a limb.
+    const limbs = this.limbs();
+    const chance = near ? 0.8 : 0.5 * factor;
+    let torn = limbs.filter(() => Math.random() < chance);
+    if (near && !torn.length) {
+      torn = [limbs[Math.floor(Math.random() * limbs.length)]];
     }
-    rig.legs.forEach((leg) => Math.random() < 0.5 * factor && parts.push(leg.thigh));
-    if (Math.random() < 0.6 * factor) {
-      parts.push(rig.arm[0], rig.arm[1], rig.gloves[0]);
-    }
-    if (Math.random() < 0.6 * factor) {
-      parts.push(rig.arm[2], rig.arm[3], rig.gloves[1]);
-    }
-    const scratch = new THREE.Vector3();
-    for (const part of parts) {
-      if (!part || !part.visible) {
-        continue;
+    const strength = Math.max(factor, near ? 0.75 : 0);
+    let count = 0;
+    for (const limb of torn) {
+      if (this.sever(effects, limb, center, strength)) {
+        count++;
       }
-      part.updateWorldMatrix(true, true);
-      const clone = part.clone(true);
-      part.matrixWorld.decompose(clone.position, clone.quaternion, clone.scale);
-      const away = clone.position.clone().sub(center).setY(0).normalize();
-      const velocity = new THREE.Vector3(
-        away.x * (6 + Math.random() * 6) * factor,
-        (5 + Math.random() * 6) * factor,
-        away.z * (6 + Math.random() * 6) * factor,
-      );
-      effects.gib(
-        clone,
-        velocity,
-        new THREE.Vector3(
-          (Math.random() - 0.5) * 18,
-          (Math.random() - 0.5) * 18,
-          (Math.random() - 0.5) * 18,
-        ),
-        this,
-      );
-      this.gibFx = effects;
-      part.visible = false;
-      this.gibbed.push(part);
     }
-    if (parts.length) {
-      effects.gush(
-        () => this.rig.torso.getWorldPosition(scratch).add(new THREE.Vector3(0, 0.35, 0)),
-        2.2,
-        1.3,
-      );
+    if (count) {
+      const chest = this.rig.torso.getWorldPosition(new THREE.Vector3());
+      chest.y += 0.35;
+      effects.bloodBurst(chest, Math.min(1.4, 0.6 + count * 0.2));
+      effects.pool(this.bodyPoint());
     }
   }
 
@@ -284,6 +408,10 @@ export class RemotePlayer {
           point.visible = true;
         }
         this.gibbed = [];
+        for (const stump of this.stumps) {
+          stump.parent?.remove(stump);
+        }
+        this.stumps = [];
         this.gibFx?.removeGibsOf(this);
       }
       this.spawnSeen = state.s;

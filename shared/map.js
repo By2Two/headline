@@ -340,6 +340,280 @@ const DUST = {
   },
 };
 
+// A doorway in a wall running along x: solid on both sides, a breakable door in the gap and a
+// lintel over it. `base` is the floor height the door stands on.
+function doorwayX(centerX, positionZ, span, gap, base = 0, health = 250) {
+  const side = (span - gap) / 2;
+  return {
+    boxes: [
+      makeBox(centerX - gap / 2 - side / 2, positionZ, side, 0.5, 4.2, base),
+      makeBox(centerX + gap / 2 + side / 2, positionZ, side, 0.5, 4.2, base),
+      makeBox(centerX, positionZ, gap, 0.5, 1.4, base + 2.8),
+    ],
+    door: makeDoor(centerX, positionZ, gap, 0.3, base + 2.8, health),
+  };
+}
+
+// The same for a wall running along z.
+function doorwayZ(positionX, centerZ, span, gap, base = 0, health = 250) {
+  const side = (span - gap) / 2;
+  return {
+    boxes: [
+      makeBox(positionX, centerZ - gap / 2 - side / 2, 0.5, side, 4.2, base),
+      makeBox(positionX, centerZ + gap / 2 + side / 2, 0.5, side, 4.2, base),
+      makeBox(positionX, centerZ, 0.5, gap, 1.4, base + 2.8),
+    ],
+    door: makeDoor(positionX, centerZ, 0.3, gap, base + 2.8, health),
+  };
+}
+
+const crateStack = (positionX, positionZ, base = 0) => [
+  makeBox(positionX, positionZ, 2, 2, 1.1, base, 'crate'),
+  makeBox(positionX + 0.1, positionZ - 0.1, 1.6, 1.6, 1.0, base + 1.1, 'crate'),
+];
+
+// Bazaar: three lanes. A is a raised plaza reached by the long ramp or over the palace balcony,
+// B is a courtyard behind the apartments, and mid cuts between them through a breakable gate.
+const BAZAAR_OPEN = [
+  makeRegion(-10, 10, 38, 46),
+  makeRegion(10, 36, 40, 44),
+  makeRegion(18, 26, 18, 40),
+  makeRegion(30, 36, 34, 40),
+  makeRegion(28, 36, 20, 34),
+  makeRegion(30, 36, 14, 20),
+  makeRegion(16, 38, -14, 18),
+  makeRegion(-4, 4, -28, 38),
+  makeRegion(4, 16, -2, 4),
+  makeRegion(-18, -4, -6, 0),
+  makeRegion(-26, -10, 40, 44),
+  makeRegion(-32, -24, 26, 44),
+  makeRegion(-34, -22, 8, 26),
+  makeRegion(-32, -24, 2, 8),
+  makeRegion(-38, -16, -22, 4),
+  makeRegion(-24, -10, -34, -22),
+  makeRegion(-10, 14, -42, -28),
+  makeRegion(16, 24, -30, -14),
+  makeRegion(14, 24, -34, -22),
+];
+const BAZAAR_MID_GATE = doorwayX(0, -12, 8, 2.2, 0, 260);
+const BAZAAR_FLAT_DOOR = doorwayX(-28, 17, 12, 2, 1.5, 220);
+const BAZAAR_PALACE_DOOR = doorwayX(32, 27, 8, 2, 2.0, 220);
+
+const BAZAAR = {
+  id: 'bazaar',
+  name: 'Bazaar',
+  desc: 'Mirage-style: raised A plaza with a palace balcony, B courtyard behind the apartments, and a gated mid.',
+  hx: 44,
+  hz: 48,
+  theme: {
+    sky: 0xbcd4e6,
+    fog: [60, 190],
+    floor: ['#b8a98c', '#9c8d72'],
+    wall: ['#e6d9bd', '#c2b08a'],
+    hemi: 1.1,
+    sun: 2.6,
+  },
+  boxes: [
+    ...outer(44, 48, 7),
+    ...carve(44, 48, BAZAAR_OPEN),
+    // A: long ramp up to the plaza.
+    ...ramp(18, 26, 18, 24, '-z', 0, 1.0, 4),
+    makeFloor(16, 38, -14, 18, 1.0),
+    // Palace: stairs up from the east hall, balcony room, steps down onto the plaza.
+    ...ramp(30, 36, 34, 40, '-z', 0, 2.0, 8),
+    makeFloor(28, 36, 20, 34, 2.0),
+    ...ramp(30, 36, 14, 20, '-z', 2.0, 1.0, 4),
+    makeBox(32, 27, 9, 15, 0.4, 5.4, 'roof'),
+    ...BAZAAR_PALACE_DOOR.boxes,
+    // Connector from mid up to the plaza.
+    ...ramp(8, 16, -2, 4, '+x', 0, 1.0, 4),
+    makeBox(10, 1, 13, 7, 0.4, 4.4, 'roof'),
+    // A site cover.
+    ...crateStack(24, -2, 1.0),
+    makeBox(30, 3, 2.5, 2, 1.4, 1.0, 'crate'),
+    makeBox(21, 9, 5, 0.8, 1.2, 1.0),
+    makeBox(35, 10, 2, 2, 1.1, 1.0, 'crate'),
+    ...car(34, -8, 'z', 1.0),
+    makeBox(27, -11, 1.4, 1.4, 5, 1.0),
+    // Way down from A toward the CT spawn.
+    ...ramp(16, 24, -22, -14, '-z', 1.0, 0, 4),
+    makeBox(20, -27, 2, 2, 1.2, 0, 'crate'),
+    // Mid.
+    makeBox(2.4, 26, 2, 2, 1.1, 0, 'crate'),
+    makeBox(-2.6, 14, 1.8, 1.8, 1.3, 0, 'crate'),
+    ...car(-1.6, 3.5, 'z'),
+    ...BAZAAR_MID_GATE.boxes,
+    makeBox(2.6, -20, 1.6, 1.6, 1.1, 0, 'crate'),
+    makeBox(-11, -3, 2, 2, 1.2, 0, 'crate'),
+    // Apartments: ramp up, the flat with its door, steps down into the B courtyard.
+    ...ramp(-32, -24, 26, 34, '-z', 0, 1.5, 6),
+    makeFloor(-34, -22, 8, 26, 1.5),
+    ...ramp(-32, -24, 2, 8, '-z', 1.5, 0, 6),
+    makeBox(-28, 17, 13, 19, 0.4, 4.9, 'roof'),
+    ...BAZAAR_FLAT_DOOR.boxes,
+    makeBox(-32.5, 12, 1.6, 1.6, 1.0, 1.5, 'crate'),
+    // B site cover.
+    ...car(-30, -14, 'x'),
+    ...crateStack(-23.5, -8),
+    makeBox(-35.5, -4, 2, 2, 1.2, 0, 'crate'),
+    makeBox(-19.5, -19, 3, 3, 2.2, 0, 'crate'),
+    makeBox(-28, -1.5, 1.5, 1.5, 5),
+    makeBox(-36, -18, 2.5, 2, 1.4, 0, 'crate'),
+    makeBox(-17, -28, 2, 2, 1.1, 0, 'crate'),
+    // Spawns.
+    makeBox(-7, 40, 2, 2, 1.1, 0, 'crate'),
+    makeBox(8, -30, 2, 2, 1.2, 0, 'crate'),
+    makeBox(-7, -40, 3, 1.2, 1.3, 0),
+  ],
+  doors: [BAZAAR_MID_GATE.door, BAZAAR_FLAT_DOOR.door, BAZAAR_PALACE_DOOR.door],
+  sites: { A: { x: [20, 32], z: [-8, 6] }, B: { x: [-34, -22], z: [-18, -6] } },
+  lanes: [
+    [22, 30],
+    [0, 20],
+    [-28, 36],
+    [33, 37],
+    [10, 1],
+  ],
+  stage: {
+    A: [
+      [22, 28],
+      [33, 37],
+    ],
+    B: [
+      [-28, 36],
+      [-11, -3],
+    ],
+  },
+  ctPeek: [
+    [0, -8],
+    [22, 12],
+    [-26, 0],
+  ],
+  spawn: {
+    T: { x: [-8, 8], z: [39.5, 45], yaw: 0 },
+    CT: { x: [-6, 10], z: [-40, -31], yaw: Math.PI },
+  },
+};
+
+// Depot: a rail yard full of containers in the middle, A up on the loading dock, B inside the
+// warehouse under a catwalk, and a shutter door on the short way through.
+const DEPOT_OPEN = [
+  makeRegion(-8, 8, 40, 48),
+  makeRegion(-6, 6, 30, 40),
+  makeRegion(-12, 12, 0, 30),
+  makeRegion(12, 16, 4, 12),
+  makeRegion(16, 38, -16, 12),
+  makeRegion(8, 40, 36, 42),
+  makeRegion(32, 40, 12, 36),
+  makeRegion(-40, -8, 36, 42),
+  makeRegion(-38, -30, 12, 36),
+  makeRegion(-40, -16, -18, 12),
+  makeRegion(-20, -12, 16, 22),
+  makeRegion(-24, -20, 12, 22),
+  makeRegion(-5, 5, -32, 0),
+  makeRegion(-16, -5, -12, -8),
+  makeRegion(5, 16, -12, -8),
+  makeRegion(20, 30, -30, -16),
+  makeRegion(10, 30, -36, -24),
+  makeRegion(-34, -22, -30, -18),
+  makeRegion(-34, -10, -38, -30),
+  makeRegion(-10, 10, -44, -32),
+];
+const DEPOT_SHUTTER = doorwayX(0, -6, 10, 3, 0, 300);
+const DEPOT_SIDE_DOOR = doorwayZ(-10.5, -10, 4, 1.6, 0, 220);
+
+const DEPOT = {
+  id: 'depot',
+  name: 'Depot',
+  desc: 'Rail yard: container maze in the middle, A on the raised loading dock, B in the warehouse under a catwalk.',
+  hx: 46,
+  hz: 50,
+  theme: {
+    sky: 0x9aa7b3,
+    fog: [40, 150],
+    floor: ['#7d7f80', '#676a6c'],
+    wall: ['#a9a39a', '#86817a'],
+    hemi: 1.05,
+    sun: 2.0,
+  },
+  boxes: [
+    ...outer(46, 50, 7),
+    ...carve(46, 50, DEPOT_OPEN),
+    // The yard: containers to fight around, and a parked truck.
+    makeBox(-6, 19, 3, 7, 2.6, 0, 'crate'),
+    makeBox(6, 9, 3, 7, 2.6, 0, 'crate'),
+    makeBox(2, 24, 7, 3, 2.6, 0, 'crate'),
+    makeBox(-7.5, 6, 2, 2, 1.2, 0, 'crate'),
+    makeBox(9, 22, 2, 2, 1.1, 0, 'crate'),
+    ...car(-2, 13, 'x'),
+    // A: the loading dock, reached by the yard steps or the long ramp from the east street.
+    ...ramp(12, 16, 4, 12, '+x', 0, 1.5, 6),
+    makeFloor(16, 38, -16, 12, 1.5),
+    ...ramp(32, 40, 12, 20, '-z', 0, 1.5, 6),
+    ...crateStack(24, -2, 1.5),
+    makeBox(31, 4, 2.5, 2, 1.4, 1.5, 'crate'),
+    makeBox(19, 7, 0.8, 5, 1.2, 1.5),
+    ...car(34, -8, 'z', 1.5),
+    makeBox(27, -13, 3, 3, 2.4, 1.5, 'crate'),
+    makeBox(36, 22, 2, 2, 1.2, 0, 'crate'),
+    makeBox(24, 39, 2.5, 2, 1.3, 0, 'crate'),
+    // Stairs from the short passage up to the dock, and the dock's ramp down to the CT side.
+    ...ramp(10, 16, -12, -8, '+x', 0, 1.5, 6),
+    ...ramp(20, 30, -24, -16, '-z', 1.5, 0, 6),
+    makeBox(14, -30, 2, 2, 1.2, 0, 'crate'),
+    // B: tunnel into the warehouse, catwalk overhead.
+    makeBox(-34, 24, 9, 25, 0.4, 3.4, 'roof'),
+    makeBox(-28, -3, 25, 31, 0.4, 5.6, 'roof'),
+    ...ramp(-20, -12, 16, 22, '-x', 0, 2.0, 8),
+    makeFloor(-24, -20, 0, 22, 2.0),
+    ...ramp(-24, -20, -8, 0, '-z', 2.0, 0, 8),
+    ...car(-33, 5, 'x'),
+    ...crateStack(-28, -4),
+    makeBox(-36.5, -10, 2.5, 2, 1.4, 0, 'crate'),
+    makeBox(-31, -15, 3, 3, 2.4, 0, 'crate'),
+    makeBox(-18.5, -14, 2, 2, 1.2, 0, 'crate'),
+    makeBox(-34, 30, 2, 2, 1.1, 0, 'crate'),
+    makeBox(-20, 39, 2.5, 2, 1.3, 0, 'crate'),
+    makeBox(-26, -34, 2, 2, 1.2, 0, 'crate'),
+    // Short: the shutter and the side door.
+    ...DEPOT_SHUTTER.boxes,
+    ...DEPOT_SIDE_DOOR.boxes,
+    makeBox(3.2, -20, 1.6, 1.6, 1.1, 0, 'crate'),
+    // Spawns.
+    makeBox(6, 45, 2, 2, 1.1, 0, 'crate'),
+    makeBox(-7, -36, 3, 1.2, 1.3, 0),
+    makeBox(8, -42, 2, 2, 1.2, 0, 'crate'),
+  ],
+  doors: [DEPOT_SHUTTER.door, DEPOT_SIDE_DOOR.door],
+  sites: { A: { x: [20, 34], z: [-10, 6] }, B: { x: [-38, -26], z: [-12, 0] } },
+  lanes: [
+    [0, 16],
+    [36, 26],
+    [-34, 26],
+    [-22, 12],
+    [0, -18],
+  ],
+  stage: {
+    A: [
+      [36, 26],
+      [9, 14],
+    ],
+    B: [
+      [-34, 26],
+      [-10, 20],
+    ],
+  },
+  ctPeek: [
+    [0, -12],
+    [26, -12],
+    [-28, -16],
+  ],
+  spawn: {
+    T: { x: [-6, 6], z: [41, 47], yaw: 0 },
+    CT: { x: [-8, 8], z: [-43, -34], yaw: Math.PI },
+  },
+};
+
 const WAREHOUSE = {
   id: 'warehouse',
   name: 'Warehouse',
@@ -507,7 +781,7 @@ function openPoints(map) {
   return points;
 }
 
-export const MAPS = [ARENA, DUST, WAREHOUSE, STREETS, PILLARS];
+export const MAPS = [ARENA, DUST, BAZAAR, DEPOT, WAREHOUSE, STREETS, PILLARS];
 for (const map of MAPS) {
   map.doors = (map.doors || []).map((depth, index) => ({ ...depth, door: index }));
   map.openPoints = openPoints(map);

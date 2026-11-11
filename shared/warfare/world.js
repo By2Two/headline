@@ -1474,6 +1474,191 @@ function buildMap() {
     }
   }
 
+  // Every objective is a strongpoint, not a flag in a field: a hesco ring around the flag with
+  // gaps to walk through, machine-gun nests on the diagonals, watch towers, a supply dump and a
+  // line of obstacles across the approaches. Anything that would land on a road, in water or on
+  // an existing building is skipped.
+  const fort = rng(51977);
+  const fortPiece = (kind, positionX, positionZ, rotation, size = 5) => {
+    if (
+      !free(positionX, positionZ, size, size, 0.5) ||
+      !roadFree(positionX, positionZ, size, size)
+    ) {
+      return false;
+    }
+    if (
+      Math.abs(heightAt(positionX + 2, positionZ) - heightAt(positionX - 2, positionZ)) > 1.2 ||
+      Math.abs(heightAt(positionX, positionZ + 2) - heightAt(positionX, positionZ - 2)) > 1.2
+    ) {
+      return false;
+    }
+    boxes.push(
+      ...structureBoxes(kind, positionX, heightAt(positionX, positionZ), positionZ, rotation),
+    );
+    lots.push({ x: positionX, z: positionZ, w: size, d: size });
+    return true;
+  };
+  for (const sector of SECTORS) {
+    const inner = Math.min(18, sector.r * 0.24);
+    for (let index = 0; index < 12; index++) {
+      if (index % 3 === 2) {
+        continue;
+      }
+      const angle = (index / 12) * Math.PI * 2 + 0.26;
+      fortPiece(
+        'hesco',
+        sector.x + Math.cos(angle) * inner,
+        sector.z + Math.sin(angle) * inner,
+        Math.abs(Math.cos(angle)) > 0.7 ? 1 : 0,
+        4.4,
+      );
+    }
+    const nest = sector.r * 0.55;
+    for (let index = 0; index < 4; index++) {
+      const angle = Math.PI / 4 + (index * Math.PI) / 2 + (fort() - 0.5) * 0.3;
+      const centerX = sector.x + Math.cos(angle) * nest;
+      const centerZ = sector.z + Math.sin(angle) * nest;
+      const alongX = Math.abs(Math.cos(angle)) > Math.abs(Math.sin(angle));
+      const outX = alongX ? Math.sign(Math.cos(angle)) : 0;
+      const outZ = alongX ? 0 : Math.sign(Math.sin(angle));
+      if (fortPiece('sandbags', centerX + outX * 1.6, centerZ + outZ * 1.6, alongX ? 1 : 0, 3.4)) {
+        fortPiece(
+          'sandbags',
+          centerX + (alongX ? 0 : 1.9),
+          centerZ + (alongX ? 1.9 : 0),
+          alongX ? 0 : 1,
+          3,
+        );
+        fortPiece(
+          'sandbags',
+          centerX - (alongX ? 0 : 1.9),
+          centerZ - (alongX ? 1.9 : 0),
+          alongX ? 0 : 1,
+          3,
+        );
+      }
+    }
+    for (const [offsetX, offsetZ, rotation] of [
+      [inner + 7, -(inner + 5), 0],
+      [-(inner + 7), inner + 5, 2],
+    ]) {
+      const towerX = sector.x + offsetX;
+      const towerZ = sector.z + offsetZ;
+      if (free(towerX, towerZ, 5, 5, 1) && roadFree(towerX, towerZ, 5, 5)) {
+        guardTower(boxes, towerX, towerZ, rotation);
+        lots.push({ x: towerX, z: towerZ, w: 5, d: 5 });
+      }
+    }
+    const dumpX = sector.x - inner - 9;
+    const dumpZ = sector.z - inner - 3;
+    if (free(dumpX + 1.5, dumpZ, 10, 8, 1) && roadFree(dumpX + 1.5, dumpZ, 10, 8)) {
+      container(boxes, dumpX, dumpZ, 0, 1, 2);
+      container(boxes, dumpX + 3.4, dumpZ, 0, 2, 4);
+      const ground = heightAt(dumpX + 1.5, dumpZ + 3);
+      boxes.push(
+        box(dumpX - 0.6, ground - 0.4, dumpZ + 2.6, dumpX + 0.8, ground + 1.2, dumpZ + 4, 'crate'),
+        box(
+          dumpX + 1.2,
+          ground - 0.4,
+          dumpZ + 2.8,
+          dumpX + 2.2,
+          ground + 0.9,
+          dumpZ + 3.8,
+          'crate',
+        ),
+      );
+      lots.push({ x: dumpX + 1.5, z: dumpZ + 0.5, w: 10, d: 8 });
+    }
+    for (const direction of [-1, 1]) {
+      for (let index = -3; index <= 3; index++) {
+        if (index !== 0) {
+          fortPiece(
+            index % 2 ? 'hedgehog' : 'barricade',
+            sector.x + index * 6,
+            sector.z + direction * sector.r * 0.92,
+            0,
+            3.6,
+          );
+        }
+      }
+    }
+  }
+
+  // Fighting positions scattered around every objective, so taking a flag is a fight from cover
+  // to cover instead of a run across an open field. Uses its own seed so the rest of the map
+  // generates exactly as before.
+  const dress = rng(77123);
+  const COVER_KINDS = [
+    'sandbags',
+    'sandbags',
+    'cover',
+    'hesco',
+    'barricade',
+    'hedgehog',
+    'wall',
+    'crates',
+  ];
+  for (const sector of SECTORS) {
+    const wanted = Math.round(sector.r * 0.26);
+    let placed = 0;
+    for (let tries = 0; tries < wanted * 8 && placed < wanted; tries++) {
+      const angle = dress() * Math.PI * 2;
+      const radius = (0.12 + Math.sqrt(dress())) * sector.r;
+      const spotX = sector.x + Math.cos(angle) * radius;
+      const spotZ = sector.z + Math.sin(angle) * radius;
+      const kind = COVER_KINDS[Math.floor(dress() * COVER_KINDS.length)];
+      const pair = dress() < 0.45;
+      // Long side across the line to the flag, so it shields whoever attacks or defends it.
+      const rotation = Math.abs(Math.cos(angle)) > 0.7 ? 1 : 0;
+      if (!free(spotX, spotZ, 5, 5, 1.5) || !roadFree(spotX, spotZ, 7, 7)) {
+        continue;
+      }
+      const ground = heightAt(spotX, spotZ);
+      if (
+        Math.abs(heightAt(spotX + 2, spotZ) - heightAt(spotX - 2, spotZ)) > 1 ||
+        Math.abs(heightAt(spotX, spotZ + 2) - heightAt(spotX, spotZ - 2)) > 1
+      ) {
+        continue;
+      }
+      if (kind === 'crates') {
+        boxes.push(
+          box(
+            spotX - 0.7,
+            ground - 0.4,
+            spotZ - 0.7,
+            spotX + 0.7,
+            ground + 1.3,
+            spotZ + 0.7,
+            'crate',
+          ),
+          box(
+            spotX + 0.75,
+            ground - 0.4,
+            spotZ - 0.5,
+            spotX + 1.75,
+            ground + 0.9,
+            spotZ + 0.5,
+            'crate',
+          ),
+        );
+      } else {
+        boxes.push(...structureBoxes(kind, spotX, ground, spotZ, rotation));
+        if (pair && kind !== 'hedgehog') {
+          // A short return wall turns a single barrier into a corner you can hold.
+          const sideX = rotation ? 1.1 : 1.9;
+          const sideZ = rotation ? 1.9 : 1.1;
+          const cornerX = spotX + sideX;
+          const cornerZ = spotZ + sideZ;
+          boxes.push(
+            ...structureBoxes('cover', cornerX, heightAt(cornerX, cornerZ), cornerZ, 1 - rotation),
+          );
+        }
+      }
+      lots.push({ x: spotX, z: spotZ, w: 5, d: 5 });
+      placed++;
+    }
+  }
+
   for (const supplyPoint of SUPPLY_POINTS) {
     const { x: positionX, z: positionZ } = supplyPoint;
     if (supplyPoint.name === 'Fuel Depot') {

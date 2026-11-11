@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { detailVehicle } from '../vehicleDetail.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { VEHICLES, SEATS } from '../../../shared/milsim/config.js';
 import { placeStructureModel, setStructModelMaterials, structureModel } from './structModels.js';
@@ -722,6 +723,7 @@ export function buildVehicle(type, team) {
     out.disc = disc;
     out.tailRotor = tail;
   }
+  detailVehicle(type, out, paint, definition);
   return out;
 }
 

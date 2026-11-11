@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { outfitOf, skinOf, DEFAULT_LOOK } from '../../shared/look.js';
 import { WEAPONS } from '../../shared/weapons.js';
 import { BUILDERS } from './guns.js';
@@ -46,12 +48,55 @@ function glintMaterial() {
   });
 }
 const GLOVE = createMaterial(0x1d1f22, 0.8, 0);
+const EYE_WHITE = createMaterial(0xe9e6de, 0.5, 0);
+const MOUTH = createMaterial(0x6e4034, 0.9, 0);
+
+// Blocky digital camouflage: a small grid of light and dark cells that multiplies the outfit colour.
+let camoTex = null;
+function camoTexture() {
+  if (camoTex) {
+    return camoTex;
+  }
+  const cells = 8;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = cells;
+  const context = canvas.getContext('2d');
+  let state = 4242;
+  const random = () => ((state = (state * 16807) % 2147483647) - 1) / 2147483646;
+  const tones = [255, 255, 226, 226, 196, 168];
+  const grid = [];
+  for (let index = 0; index < cells * cells; index++) {
+    // Reuse a neighbour's tone half the time so cells clump into patches instead of static.
+    const left = index % cells ? grid[index - 1] : null;
+    const above = index >= cells ? grid[index - cells] : null;
+    const roll = random();
+    grid.push(
+      roll < 0.3 && left !== null
+        ? left
+        : roll < 0.55 && above !== null
+          ? above
+          : tones[Math.floor(random() * tones.length)],
+    );
+  }
+  grid.forEach((tone, index) => {
+    context.fillStyle = `rgb(${tone},${tone},${tone})`;
+    context.fillRect(index % cells, Math.floor(index / cells), 1, 1);
+  });
+  camoTex = new THREE.CanvasTexture(canvas);
+  camoTex.colorSpace = THREE.SRGBColorSpace;
+  camoTex.magFilter = THREE.NearestFilter;
+  camoTex.minFilter = THREE.NearestFilter;
+  camoTex.generateMipmaps = false;
+  return camoTex;
+}
 const TEAM_HEX = [0xe08a2e, 0x3b82d6];
 
 export function makeLookMats() {
+  const suit = createMaterial(0, 0.9);
+  suit.map = camoTexture();
   return {
-    suit: createMaterial(0),
-    vest: createMaterial(0),
+    suit,
+    vest: createMaterial(0, 0.75),
     pouch: createMaterial(0),
     gear: createMaterial(0, 0.55, 0.25),
     skin: createMaterial(0, 0.85),
@@ -67,8 +112,62 @@ export function applyLookColors(metalness, look) {
   metalness.skin.color.setHex(skinOf(look).color);
 }
 
+// Bevelled blocks cost nine times the triangles of plain ones. Rigs built while this is off
+// (lower graphics presets) use plain boxes; the lobby figure is always built with it on.
+let fineDetail = true;
+export function setCharacterDetail(fine) {
+  fineDetail = !!fine;
+}
+export const characterDetail = () => fineDetail;
+
+// Collapses the static meshes directly under `parent` into one mesh per material. A soldier is
+// dozens of little blocks; drawn one by one they were most of the frame's draw calls.
+export function mergeStatic(parent, skip = () => false) {
+  const buckets = new Map();
+  for (const child of [...parent.children]) {
+    if (!child.isMesh || child.children.length || child.userData.keep || skip(child)) {
+      continue;
+    }
+    child.updateMatrix();
+    const geometry = child.geometry.index ? child.geometry.toNonIndexed() : child.geometry.clone();
+    geometry.applyMatrix4(child.matrix);
+    for (const name of Object.keys(geometry.attributes)) {
+      if (name !== 'position' && name !== 'normal' && name !== 'uv') {
+        geometry.deleteAttribute(name);
+      }
+    }
+    const key = `${child.material.uuid}|${child.castShadow}|${child.visible}`;
+    if (!buckets.has(key)) {
+      buckets.set(key, {
+        material: child.material,
+        shadow: child.castShadow,
+        visible: child.visible,
+        list: [],
+      });
+    }
+    buckets.get(key).list.push(geometry);
+    parent.remove(child);
+    if (child.geometry !== UNIT && child.geometry !== UNIT_PLAIN) {
+      child.geometry.dispose();
+    }
+  }
+  for (const bucket of buckets.values()) {
+    const mesh = new THREE.Mesh(mergeGeometries(bucket.list), bucket.material);
+    mesh.castShadow = bucket.shadow;
+    mesh.visible = bucket.visible;
+    parent.add(mesh);
+    bucket.list.forEach((geometry) => geometry.dispose());
+  }
+}
+
 function part(width, height, depth, material, positionX, positionY, positionZ) {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material);
+  const bevel = Math.min(0.012, Math.min(width, height, depth) * 0.3);
+  const mesh = new THREE.Mesh(
+    fineDetail
+      ? new RoundedBoxGeometry(width, height, depth, 1, bevel)
+      : new THREE.BoxGeometry(width, height, depth),
+    material,
+  );
   mesh.position.set(positionX, positionY, positionZ);
   mesh.castShadow = true;
   return mesh;
@@ -77,18 +176,56 @@ function part(width, height, depth, material, positionX, positionY, positionZ) {
 export function buildHeadgear(look, width, height, depth, metalness) {
   const group = new THREE.Group();
   const front = -depth / 2;
-  const eyes = () => {
+  // Eyes are tagged so the rig can blink them.
+  const eyes = (brows = true) => {
+    for (const side of [-1, 1]) {
+      const white = part(
+        width * 0.24,
+        height * 0.14,
+        0.012,
+        EYE_WHITE,
+        side * width * 0.22,
+        height * 0.6,
+        front - 0.003,
+      );
+      const pupil = part(
+        width * 0.12,
+        height * 0.14,
+        0.014,
+        DARK,
+        side * width * 0.19,
+        height * 0.6,
+        front - 0.005,
+      );
+      white.userData.eye = pupil.userData.eye = true;
+      group.add(white, pupil);
+      if (brows) {
+        group.add(
+          part(
+            width * 0.26,
+            height * 0.045,
+            0.016,
+            HAIR,
+            side * width * 0.22,
+            height * 0.71,
+            front - 0.005,
+          ),
+        );
+      }
+    }
+  };
+  const nose = () =>
+    group.add(
+      part(width * 0.15, height * 0.2, 0.03, metalness.skin, 0, height * 0.46, front - 0.01),
+    );
+  const hair = () => {
+    group.add(
+      part(width * 1.05, height * 0.16, depth * 1.05, HAIR, 0, height * 0.97, depth * 0.02),
+    );
+    group.add(part(width * 1.05, height * 0.5, depth * 0.3, HAIR, 0, height * 0.74, depth * 0.4));
     for (const side of [-1, 1]) {
       group.add(
-        part(
-          width * 0.14,
-          height * 0.08,
-          0.02,
-          DARK,
-          side * width * 0.22,
-          height * 0.6,
-          front - 0.008,
-        ),
+        part(0.014, height * 0.3, depth * 0.5, HAIR, side * width * 0.5, height * 0.8, depth * 0.2),
       );
     }
   };
@@ -115,6 +252,16 @@ export function buildHeadgear(look, width, height, depth, metalness) {
         depth * 0.04,
       ),
     );
+    // Retention band, side rails and chin straps break up the plain dome.
+    group.add(part(width * 1.26, height * 0.07, depth * 1.23, DARK, 0, height * 1.0, depth * 0.04));
+    for (const side of [-1, 1]) {
+      group.add(
+        part(0.02, height * 0.12, depth * 0.5, DARK, side * width * 0.63, height * 1.12, 0),
+      );
+      group.add(
+        part(0.012, height * 0.6, 0.03, DARK, side * width * 0.515, height * 0.5, depth * 0.06),
+      );
+    }
   };
   const fullFace = look.face === 'balaclava' || look.face === 'gasmask';
 
@@ -188,9 +335,7 @@ export function buildHeadgear(look, width, height, depth, metalness) {
       break;
     case 'headset':
       if (!fullFace) {
-        group.add(
-          part(width * 1.05, height * 0.16, depth * 1.05, HAIR, 0, height * 0.97, depth * 0.02),
-        );
+        hair();
       }
       group.add(part(width * 0.16, height * 0.08, depth * 0.5, DARK, 0, height * 1.08, 0));
       for (const side of [-1, 1]) {
@@ -220,9 +365,7 @@ export function buildHeadgear(look, width, height, depth, metalness) {
       break;
     default:
       if (!fullFace) {
-        group.add(
-          part(width * 1.05, height * 0.16, depth * 1.05, HAIR, 0, height * 0.97, depth * 0.02),
-        );
+        hair();
       }
   }
 
@@ -235,6 +378,7 @@ export function buildHeadgear(look, width, height, depth, metalness) {
       break;
     case 'glasses':
       group.add(part(width * 0.9, height * 0.12, 0.02, DARK, 0, height * 0.62, front - 0.01));
+      nose();
       break;
     case 'balaclava':
       group.add(part(width * 1.06, height * 0.4, depth * 1.06, KNIT, 0, height * 0.86, 0));
@@ -242,7 +386,7 @@ export function buildHeadgear(look, width, height, depth, metalness) {
       group.add(
         part(width * 1.06, height * 0.18, depth * 0.86, KNIT, 0, height * 0.58, depth * 0.1),
       );
-      eyes();
+      eyes(false);
       break;
     case 'skull':
       group.add(part(width * 0.98, height * 0.8, 0.04, BONE, 0, height * 0.45, front - 0.016));
@@ -357,19 +501,37 @@ export function buildHeadgear(look, width, height, depth, metalness) {
       break;
     default:
       eyes();
+      nose();
+      group.add(part(width * 0.34, height * 0.035, 0.01, MOUTH, 0, height * 0.24, front - 0.003));
+  }
+  for (const side of [-1, 1]) {
+    if (!fullFace) {
+      group.add(
+        part(
+          0.03,
+          height * 0.26,
+          depth * 0.2,
+          metalness.skin,
+          side * width * 0.52,
+          height * 0.5,
+          0.01,
+        ),
+      );
+    }
   }
   return group;
 }
 
 export function disposeGroup(group) {
   group.traverse((object) => {
-    if (object.isMesh && object.geometry !== UNIT) {
+    if (object.isMesh && object.geometry !== UNIT && object.geometry !== UNIT_PLAIN) {
       object.geometry.dispose();
     }
   });
 }
 
-const UNIT = new THREE.BoxGeometry(1, 1, 1);
+const UNIT = new RoundedBoxGeometry(1, 1, 1, 1, 0.075);
+const UNIT_PLAIN = new THREE.BoxGeometry(1, 1, 1);
 const AXIS_Z = new THREE.Vector3(0, 0, 1);
 const GRIP = new THREE.Vector3(0, -0.1, 0.03);
 const MELEE_GRIP = new THREE.Vector3(0, -0.06, 0.02);
@@ -397,10 +559,13 @@ const LOW = {
   },
 };
 const clamp = (value, minimum, maximum) => Math.min(maximum, Math.max(minimum, value));
+const KNEE_MAX_FOLD = -2.4;
+const HIP_BACK = -1.1;
+const HIP_FORWARD = 1.7;
 const lerp = (from, to, amount) => from + (to - from) * amount;
 
 function block(width, height, depth, material, positionX, positionY, positionZ) {
-  const mesh = new THREE.Mesh(UNIT, material);
+  const mesh = new THREE.Mesh(fineDetail ? UNIT : UNIT_PLAIN, material);
   mesh.scale.set(width, height, depth);
   mesh.position.set(positionX, positionY, positionZ);
   mesh.castShadow = true;
@@ -428,6 +593,7 @@ export class CharacterRig {
     pelvis.position.y = 0.95;
     pelvis.add(block(0.42, 0.2, 0.24, suit, 0, -0.03, 0));
     pelvis.add(block(0.44, 0.05, 0.26, BOOT, 0, 0.03, 0));
+    pelvis.add(block(0.08, 0.06, 0.03, BOOT, 0, 0.03, -0.13));
     this.legs = [-1, 1].map((side) => {
       const thigh = new THREE.Group();
       thigh.position.set(side * 0.12, -0.05, 0);
@@ -437,6 +603,13 @@ export class CharacterRig {
       knee.position.y = -0.45;
       knee.add(block(0.16, 0.42, 0.19, suit, 0, -0.2, 0));
       knee.add(block(0.19, 0.13, 0.29, BOOT, 0, -0.4, -0.04));
+      knee.add(block(0.2, 0.035, 0.3, BOOT, 0, -0.465, -0.04));
+      knee.add(block(0.175, 0.1, 0.205, BOOT, 0, -0.3, 0));
+      knee.add(block(0.14, 0.13, 0.05, BOOT, 0, -0.03, -0.095));
+      if (side === 1) {
+        thigh.add(block(0.05, 0.17, 0.11, BOOT, 0.105, -0.2, 0));
+        thigh.add(block(0.19, 0.03, 0.215, BOOT, 0, -0.14, 0));
+      }
       thigh.add(knee);
       pelvis.add(thigh);
       return { thigh, knee };
@@ -449,12 +622,23 @@ export class CharacterRig {
       torso.add(block(0.11, 0.13, 0.06, pouch, positionX, 0.18, -0.17));
     }
     torso.add(block(0.12, 0.08, 0.12, skin, 0, 0.58, 0));
+    torso.add(block(0.2, 0.05, 0.2, suit, 0, 0.555, 0));
+    for (const side of [-1, 1]) {
+      torso.add(block(0.14, 0.13, 0.19, suit, side * 0.27, 0.46, 0));
+      torso.add(block(0.07, 0.05, 0.33, vest, side * 0.14, 0.525, 0));
+      torso.add(block(0.05, 0.15, 0.17, pouch, side * 0.262, 0.2, 0.01));
+    }
+    torso.add(block(0.34, 0.24, 0.04, vest, 0, 0.38, -0.165));
+    torso.add(block(0.38, 0.32, 0.05, vest, 0, 0.32, 0.165));
+    torso.add(block(0.09, 0.15, 0.05, pouch, -0.13, 0.4, 0.2));
+    torso.add(block(0.14, 0.035, 0.02, pouch, 0.09, 0.44, -0.19));
     this.pads = [
       block(0.17, 0.11, 0.21, this.teamMat, 0.29, 0.53, 0),
       block(0.17, 0.11, 0.21, this.teamMat, -0.29, 0.53, 0),
     ];
     this.pads.forEach((pad) => {
       pad.visible = false;
+      pad.userData.keep = true;
       torso.add(pad);
     });
     const head = (this.head = new THREE.Group());
@@ -466,14 +650,16 @@ export class CharacterRig {
     torso.add(head);
 
     this.arm = [0, 1, 2, 3].map((index) => {
-      const metalness = new THREE.Mesh(UNIT, suit);
+      const metalness = new THREE.Mesh(fineDetail ? UNIT : UNIT_PLAIN, suit);
       metalness.castShadow = true;
+      metalness.userData.keep = true;
       metalness.userData.w = index % 2 === 0 ? 0.12 : 0.1;
       torso.add(metalness);
       return metalness;
     });
     this.gloves = [0, 1].map(() => {
       const group = block(0.08, 0.08, 0.1, GLOVE, 0, 0, 0);
+      group.userData.keep = true;
       torso.add(group);
       return group;
     });
@@ -483,10 +669,21 @@ export class CharacterRig {
     this.tilt = new THREE.Group();
     this.tilt.add(pelvis);
     root.add(this.tilt);
+    // Everything that never moves relative to its bone becomes one mesh per material.
+    mergeStatic(pelvis);
+    mergeStatic(torso);
+    mergeStatic(head);
+    for (const { thigh, knee } of this.legs) {
+      mergeStatic(thigh);
+      mergeStatic(knee);
+    }
 
     this.weaponId = null;
     this.mode = 'primary';
     this.lookKey = '';
+    this.eyes = [];
+    this.land = 0;
+    this.wasAir = false;
     this.t = Math.random() * 10;
     this.phase = 0;
     this.cr = 0;
@@ -513,7 +710,22 @@ export class CharacterRig {
     applyLookColors(this.m, look);
     disposeGroup(this.gear);
     this.gear.clear();
-    this.gear.add(buildHeadgear(look, 0.22, 0.25, 0.24, this.m));
+    const headgear = buildHeadgear(look, 0.22, 0.25, 0.24, this.m);
+    this.gear.add(headgear);
+    // Eyes stay separate so they can blink, but as one mesh per colour pivoting at eye height.
+    const eyeHeight = 0.25 * 0.6;
+    const eyeParts = headgear.children.filter((object) => object.userData.eye);
+    const lids = new THREE.Group();
+    lids.position.y = eyeHeight;
+    for (const eye of eyeParts) {
+      eye.position.y -= eyeHeight;
+      lids.add(eye);
+    }
+    mergeStatic(lids);
+    mergeStatic(headgear);
+    headgear.add(lids);
+    this.eyes = [lids];
+    this.blinkAt = this.t + 1 + Math.random() * 3;
   }
 
   setTeam(team) {
@@ -533,12 +745,13 @@ export class CharacterRig {
     this.weaponId = id;
     disposeGroup(this.weaponHolder);
     this.weaponHolder.clear();
-    const built = BUILDERS[id](false);
+    const built = BUILDERS[id](false, this.lowReady && fineDetail);
     const group = built.group;
     this.built = built;
     this.relElapsed = 0;
     this.muzzle = built.muzzle.clone();
     this.supportZ = built.support ?? SUPPORT_Z[id] ?? null;
+    this.supportY = built.supportY ?? -0.045;
     this.leftGrip = built.leftGrip || null;
     this.muzzle2 = built.muzzle2 || null;
     this.altSide = false;
@@ -666,7 +879,7 @@ export class CharacterRig {
     const springs = this.spr;
     this.legs.forEach(({ thigh, knee }, index) => {
       thigh.rotation.x = spring(springs.thigh[index], limp.thigh[index]);
-      knee.rotation.x = spring(springs.knee[index], limp.knee[index]);
+      knee.rotation.x = clamp(spring(springs.knee[index], limp.knee[index]), KNEE_MAX_FOLD, 0);
     });
     this.pelvis.position.y = spring(
       springs.pelvis,
@@ -766,21 +979,59 @@ export class CharacterRig {
     const air = this.air;
     const speed = object.speed || 0;
 
-    const amplitude = Math.min(1, speed / 6) * 0.55 * (1 - air);
+    const run = Math.min(1, speed / 6) * (1 - air);
+    const still = 1 - Math.min(1, speed / 1.5);
+    const amplitude = run * 0.55;
     this.phase += speed * deltaTime * 2.1;
+    const stride = Math.sin(this.phase);
+
+    // Landing: the knees soak up the drop for a quarter of a second.
+    if (this.wasAir && !object.air) {
+      this.land = 1;
+    }
+    this.wasAir = !!object.air;
+    this.land = clamp(this.land - Math.max(0, deltaTime) * 4, 0, 1);
+    const dip = Math.sin(this.land * Math.PI) * 0.09 * (1 - crouchAmount);
+
     this.legs.forEach(({ thigh, knee }, index) => {
       const stepPhase = this.phase + (index ? Math.PI : 0);
       thigh.rotation.x =
         lerp(0, 1.25, crouchAmount) +
         Math.sin(stepPhase) * amplitude * (1 - crouchAmount * 0.5) +
-        air * 0.55;
-      knee.rotation.x =
+        air * (index ? 0.85 : 0.3) +
+        dip * 5;
+      // A knee only folds one way: never let any blend of poses push it past straight.
+      knee.rotation.x = clamp(
         lerp(0, -2.2, crouchAmount) -
-        Math.max(0, -Math.cos(stepPhase)) * amplitude * 1.2 -
-        air * 1.0;
+          Math.max(0, -Math.cos(stepPhase)) * amplitude * 1.2 -
+          air * (index ? 1.25 : 0.7) -
+          dip * 10,
+        KNEE_MAX_FOLD,
+        0,
+      );
+      thigh.rotation.x = clamp(thigh.rotation.x, HIP_BACK, HIP_FORWARD);
     });
+    const sway = Math.sin(this.t * 0.6) * still;
     this.pelvis.position.y =
-      lerp(0.95, 0.45, crouchAmount) - Math.abs(Math.sin(this.phase)) * 0.06 * amplitude;
+      lerp(0.95, 0.45, crouchAmount) - Math.abs(stride) * 0.06 * amplitude - dip;
+    this.pelvis.position.x = sway * 0.012;
+    // Hips swing with the stride and the shoulders counter-rotate, which is what makes a run read
+    // as a run instead of a glide.
+    this.pelvis.rotation.y = stride * 0.14 * amplitude;
+    this.pelvis.rotation.z = sway * 0.014 + Math.cos(this.phase) * 0.035 * amplitude;
+    const steady = 1 - this.aimT * 0.75;
+    this.torso.rotation.y = -stride * 0.26 * amplitude * steady;
+    this.torso.rotation.z = -this.pelvis.rotation.z * 0.8;
+    this.torso.position.y = Math.sin(this.t * 1.6) * 0.004 * still;
+
+    if (this.t >= this.blinkAt) {
+      this.blinkAt = this.t + 2 + Math.random() * 4;
+      this.blinkT = 0.11;
+    }
+    this.blinkT = Math.max(0, (this.blinkT || 0) - deltaTime);
+    for (const eye of this.eyes) {
+      eye.scale.y = this.blinkT > 0 ? 0.12 : 1;
+    }
 
     if (object.typing) {
       this.kick = 0.25 + Math.sin(this.t * 15) * 0.25;
@@ -788,10 +1039,20 @@ export class CharacterRig {
     const pitch = clamp(object.typing ? -1.1 : object.pitch || 0, -1.3, 1.3);
     const breathe = Math.sin(this.t * 1.6);
     this.torso.rotation.x =
-      pitch * 0.25 - crouchAmount * 0.3 + breathe * 0.01 * (1 - scopeAmount) - scopeAmount * 0.12;
+      pitch * 0.25 -
+      crouchAmount * 0.3 +
+      breathe * 0.01 * (1 - scopeAmount) -
+      scopeAmount * 0.12 -
+      run * 0.1 * (1 - this.aimT) +
+      this.kick * 0.025;
     const pitchDelta = pitch - this.torso.rotation.x;
     this.head.rotation.x = clamp(pitchDelta * 0.8, -0.8, 0.8);
-    this.head.rotation.y = object.headYaw || 0;
+    // The head stays on target while the shoulders twist, and drifts a little when idle.
+    this.head.rotation.y =
+      (object.headYaw || 0) -
+      this.torso.rotation.y -
+      this.pelvis.rotation.y +
+      Math.sin(this.t * 0.37) * 0.07 * still * (1 - this.aimT);
     const cheek = this.mode === 'primary' ? aim : 0;
     this.head.rotation.x -= cheek * 0.12 + scopeAmount * 0.1;
     this.head.rotation.z = cheek * 0.15 + scopeAmount * 0.2;
@@ -898,6 +1159,9 @@ export class CharacterRig {
     if (this.leftGrip) {
       width.position.add(new THREE.Vector3(0.12, 0, 0).applyQuaternion(width.quaternion));
     }
+    // The weapon rides the stride: it dips on each footfall unless the shooter is aiming.
+    width.position.y -= Math.abs(stride) * 0.016 * amplitude * steady;
+    width.position.x += stride * 0.01 * amplitude * steady;
 
     const handR = gripLocal.clone().applyQuaternion(width.quaternion).add(width.position);
     let handL;
@@ -921,7 +1185,7 @@ export class CharacterRig {
     } else if (this.leftGrip) {
       handL = this.leftGrip.clone().applyQuaternion(width.quaternion).add(width.position);
     } else if ((holdsLongGun ?? null) !== null) {
-      handL = new THREE.Vector3(-0.01, -0.045, holdsLongGun)
+      handL = new THREE.Vector3(-0.01, this.supportY, holdsLongGun)
         .applyQuaternion(width.quaternion)
         .add(width.position);
     } else {
@@ -968,8 +1232,7 @@ export class CharacterRig {
   }
 
   dispose() {
-    disposeGroup(this.gear);
-    disposeGroup(this.weaponHolder);
+    disposeGroup(this.root);
     Object.values(this.m).forEach((metalness) => metalness.dispose());
     this.teamMat.dispose();
   }

@@ -369,7 +369,46 @@ const IRON_COL = {
 };
 const scratchColor = new THREE.Color();
 const scratchColorB = new THREE.Color();
+const scratchSand = new THREE.Color();
+// Distance to the river centre line, interpolated between grid cells.
+function riverDistance(positionX, positionZ) {
+  const field = TERRAIN.rDist;
+  if (!field) {
+    return Infinity;
+  }
+  const gridX = Math.max(0, Math.min(N - 1.001, (positionX + HALF) / CELL));
+  const gridZ = Math.max(0, Math.min(N - 1.001, (positionZ + HALF) / CELL));
+  const baseX = Math.floor(gridX);
+  const baseZ = Math.floor(gridZ);
+  const blendX = gridX - baseX;
+  const blendZ = gridZ - baseZ;
+  const at = (column, row) => field[row * N + column];
+  return (
+    (at(baseX, baseZ) * (1 - blendX) + at(baseX + 1, baseZ) * blendX) * (1 - blendZ) +
+    (at(baseX, baseZ + 1) * (1 - blendX) + at(baseX + 1, baseZ + 1) * blendX) * blendZ
+  );
+}
+
+// The bank used to switch from sand to grass on a cell boundary, which drew the river edge as a
+// staircase. Here the sand fades into whatever grows beside it over a dozen metres instead.
 function terrainColor(positionX, positionZ, surface, height, out) {
+  const soft =
+    surface === SURF.sand ||
+    surface === SURF.grass ||
+    surface === SURF.forest ||
+    surface === SURF.field;
+  const distance = soft ? riverDistance(positionX, positionZ) : Infinity;
+  if (!(distance < RIVER_HALF_W + 14)) {
+    return baseTerrainColor(positionX, positionZ, surface, height, out);
+  }
+  const blend = Math.max(0, Math.min(1, (distance - (RIVER_HALF_W + 2)) / 11));
+  const grown = blend * blend * (3 - 2 * blend);
+  baseTerrainColor(positionX, positionZ, SURF.sand, height, scratchSand);
+  baseTerrainColor(positionX, positionZ, surface === SURF.sand ? SURF.grass : surface, height, out);
+  return out.lerp(scratchSand, 1 - grown);
+}
+
+function baseTerrainColor(positionX, positionZ, surface, height, out) {
   const [colorA, colorB] =
     (ACTIVE_MAP === 'ironpass' ? IRON_COL[surface] : null) ||
     SURF_COL[surface] ||
@@ -819,12 +858,62 @@ function buildRoads(group) {
 
 function buildWater(group) {
   const material = new THREE.MeshStandardMaterial({
-    color: 0x3f5f66,
-    roughness: 0.12,
-    metalness: 0.25,
+    color: 0xffffff,
+    // The ribbon is wound facing down, so without this the river is culled from above.
+    side: THREE.DoubleSide,
+    roughness: 0.1,
+    metalness: 0.3,
     transparent: true,
-    opacity: 0.86,
+    opacity: 1,
   });
+  // Flowing water: deep in the channel, pale and see-through in the shallows, a foam line where
+  // it meets the bank and moving glints on top. Without this the river read as a concrete ditch.
+  const waterTime = { value: 0 };
+  material.defines = { USE_UV: '' };
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uWaterTime = waterTime;
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uWaterTime;
+        float waterHash(vec2 point) {
+          return fract(sin(dot(point, vec2(127.1, 311.7))) * 43758.5453);
+        }
+        float waterNoise(vec2 point) {
+          vec2 cell = floor(point);
+          vec2 blend = fract(point);
+          blend = blend * blend * (3.0 - 2.0 * blend);
+          return mix(
+            mix(waterHash(cell), waterHash(cell + vec2(1.0, 0.0)), blend.x),
+            mix(waterHash(cell + vec2(0.0, 1.0)), waterHash(cell + vec2(1.0, 1.0)), blend.x),
+            blend.y
+          );
+        }
+        float waterRipple;`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float waterEdge = abs(vUv.x * 2.0 - 1.0);
+        vec2 waterFlow = vec2(vUv.x * 9.0, vUv.y * 6.0 - uWaterTime * 0.35);
+        waterRipple =
+          waterNoise(waterFlow * 2.0) * 0.6 +
+          waterNoise(waterFlow * 5.0 + vec2(3.1, uWaterTime * 0.2)) * 0.4;
+        vec3 waterDeep = vec3(0.025, 0.115, 0.15);
+        vec3 waterShallow = vec3(0.1, 0.27, 0.27);
+        diffuseColor.rgb =
+          mix(waterDeep, waterShallow, smoothstep(0.2, 0.8, waterEdge)) + (waterRipple - 0.5) * 0.05;
+        float waterFoam = smoothstep(0.7, 0.82, waterEdge + (waterRipple - 0.5) * 0.16);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.75, 0.82, 0.82), waterFoam * 0.55);
+        diffuseColor.a = mix(0.93, 0.5, smoothstep(0.55, 0.84, waterEdge));`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        totalEmissiveRadiance += vec3(0.5, 0.6, 0.62) * pow(waterRipple, 7.0) * 0.5;`,
+      );
+  };
   const river = TERRAIN.river;
   const waterLevels = TERRAIN.wl;
   const levelAt = (at) => {
@@ -839,6 +928,9 @@ function buildWater(group) {
   );
   const mesh = new THREE.Mesh(geometry, material);
   mesh.receiveShadow = true;
+  mesh.onBeforeRender = () => {
+    waterTime.value = performance.now() / 1000;
+  };
   group.add(mesh);
   return material;
 }
