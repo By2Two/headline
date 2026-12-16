@@ -739,60 +739,17 @@ function MilClassPicker({ value, onChange, classes = MIL_CLASSES }) {
   );
 }
 
-const MIL_MAP_NOTES = {
-  kestrel: '4 sectors · open conquest',
-  ironpass: '7 sectors · frontline',
-  frontier: '5 flags · conquest',
-};
-function MilMapPicker({ value, onChange, maps = MIL_MAPS }) {
-  return (
-    <div className="seg mil-cls" role="radiogroup" aria-label="Map">
-      {maps.map((map) => (
-        <button
-          key={map.id}
-          type="button"
-          role="radio"
-          aria-checked={value === map.id}
-          className={value === map.id ? 'on' : ''}
-          onClick={() => onChange(map.id)}
-        >
-          {map.name}
-          <small>{MIL_MAP_NOTES[map.id] || ''}</small>
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function MilBrief({ settings, set, war = false }) {
-  if (war) {
-    const selected = WAR_MAPS.find((map) => map.id === settings.warMap) || WAR_MAPS[0];
-    return (
-      <section className="play-box">
-        <h3>Map</h3>
-        <MilMapPicker value={selected.id} onChange={set('warMap')} maps={WAR_MAPS} />
-        <p className="hint map-desc">
-          {selected.desc} Conquest: hold more flags than the enemy to drain their tickets. Respawn
-          fast, jump into vehicles and keep the pressure on.
-        </p>
-      </section>
-    );
-  }
-  const selected = MIL_MAPS.find((map) => map.id === settings.milMap) || MIL_MAPS[0];
+function MilBrief({ war = false }) {
+  const island = (war ? WAR_MAPS : MIL_MAPS)[0];
   return (
     <section className="play-box">
-      <h3>Map · 2 × 2 km</h3>
-      <MilMapPicker value={selected.id} onChange={set('milMap')} />
+      <h3>{island.name} · 4 × 4 km</h3>
       <p className="hint map-desc">
-        {selected.desc} 24 players per team in squads of six. Hold every sector for 3 minutes to
-        win. Enemies inside a sector pause the timer.
+        {island.desc}{' '}
+        {war
+          ? 'Hold more flags to drain enemy tickets.'
+          : 'Build FOBs with loaded supply trucks. Hold all seven sectors for three minutes to win.'}
       </p>
-      {selected.id === 'ironpass' && (
-        <p className="hint">
-          Frontline order for OPFOR: A, F, B, D, C, E, G. BLUFOR goes the other way. Capture a
-          sector to unlock the next.
-        </p>
-      )}
     </section>
   );
 }
@@ -803,7 +760,7 @@ function MilQuickScreen({ settings, set, onPlay, busy, back, war = false }) {
     <div className="screen">
       <ScreenHead title={war ? 'Warfare · Quick play' : 'MilSim · Quick play'} onBack={back} />
       <NameField settings={settings} set={set} />
-      <MilBrief settings={settings} set={set} war={war} />
+      <MilBrief war={war} />
       <section className="play-box">
         <h3>Class</h3>
         {war ? (
@@ -844,7 +801,7 @@ function MilQuickScreen({ settings, set, onPlay, busy, back, war = false }) {
             mode: 'quick',
             bots,
             skill: settings.skill,
-            map: war ? settings.warMap || WAR_MAPS[0].id : settings.milMap || 'kestrel',
+            map: (war ? WAR_MAPS : MIL_MAPS)[0].id,
             game: war ? 'warfare' : 'milsim',
           })
         }
@@ -862,7 +819,7 @@ function MilHostScreen({ settings, set, onPlay, busy, back, war = false }) {
     <div className="screen">
       <ScreenHead title={war ? 'Warfare · Host a game' : 'MilSim · Host a game'} onBack={back} />
       <NameField settings={settings} set={set} />
-      <MilBrief settings={settings} set={set} war={war} />
+      <MilBrief war={war} />
       <section className="play-box">
         <h3>Class</h3>
         {war ? (
@@ -903,7 +860,7 @@ function MilHostScreen({ settings, set, onPlay, busy, back, war = false }) {
             mode: 'host',
             bots,
             skill: settings.skill,
-            map: war ? settings.warMap || WAR_MAPS[0].id : settings.milMap || 'kestrel',
+            map: (war ? WAR_MAPS : MIL_MAPS)[0].id,
             game: war ? 'warfare' : 'milsim',
           })
         }
@@ -1119,11 +1076,7 @@ function LeftColumn({ hud, settings, setSettings, onPlay, busy, inv, onOpenCase 
         <MenuItem
           title="Quick play"
           sub={
-            war
-              ? 'You and bots in a Conquest battle'
-              : mil
-                ? 'You and bots on Kestrel Valley'
-                : 'You against bots'
+            war ? 'Conquest on Santa Luz' : mil ? 'You and bots on Santa Luz' : 'You against bots'
           }
           onClick={() => setScreen('quick')}
         />

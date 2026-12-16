@@ -1,3 +1,4 @@
+import { bridgeLane, maneuver, traffic } from '../traffic.js';
 import { VEHICLES } from '../../shared/warfare/config.js';
 import { TERRAIN, heightAt, waterAt } from '../../shared/warfare/terrain.js';
 import { MAPDATA, rayWorld } from '../../shared/warfare/world.js';
@@ -12,7 +13,7 @@ const WAYPOINT_DONE_M = 2.5;
 const PROJECTED_DONE_M = 0.2;
 const CRUISE_FRACTION = 0.6;
 const CORNER_SPEED_MIN = 0.15;
-const REVERSE_SPEED = 7;
+
 const ARRIVE_M = 12;
 const ARRIVE_SLOW_M = 50;
 const ARRIVE_SLOW_SPEED = 6;
@@ -25,17 +26,12 @@ const BRIDGE_LANE_M = 1.5;
 const STILL_SPEED = 1.5;
 const AVOID_RECHECK_MS = 1000;
 const DETOUR_LAST_STEP_M = 5;
-const SENSOR_TIME_S = 1;
-const SENSOR_MIN_M = 3;
-const BLOCKER_WAIT_MS = 1500;
 const DIRECTION_HYSTERESIS = 0.3;
 const DIRECTION_CLEAR_AHEAD = 0.7;
 const DIRECTION_COMMIT_MS = 1800;
 const DRIVE_PATHING_PAD_M = 0.8;
 const BRIDGE_AIM_M = 7;
 const BRIDGE_SPEED_FRACTION = 0.45;
-const BRIDGE_FRIEND_WAIT_MS = 2500;
-const BRIDGE_TOW_AFTER_MS = 5000;
 const FOOT_PATHING_RADIUS_M = 0.8;
 
 const distance = (startX, startZ, endX, endZ) => Math.hypot(startX - endX, startZ - endZ);
@@ -448,48 +444,6 @@ function futureTarget(vehicle, route) {
   return [target[0] + (stepX / length) * extra, target[1] + (stepZ / length) * extra];
 }
 
-function senseAhead(room, bot, vehicle) {
-  const definition = VEHICLES[vehicle.type];
-  const forwardX = -Math.sin(vehicle.yaw);
-  const forwardZ = -Math.cos(vehicle.yaw);
-  const reach = definition.len / 2 + Math.max(SENSOR_MIN_M, Math.abs(vehicle.v) * SENSOR_TIME_S);
-  const halfWidth = definition.wid / 2 + 0.3;
-  const inBox = (positionX, positionZ, pad) => {
-    const rotationX = positionX - vehicle.x;
-    const rotationZ = positionZ - vehicle.z;
-    const along = rotationX * forwardX + rotationZ * forwardZ;
-    const across = rotationX * forwardZ - rotationZ * forwardX;
-    return along > 0 && along < reach + pad && Math.abs(across) < halfWidth + pad ? across : null;
-  };
-  for (const other of room.players.values()) {
-    if (!other.alive || other.veh || other.team !== bot.team || other.downed) {
-      continue;
-    }
-    const across = inBox(other.pos[0], other.pos[2], 0);
-    if (across !== null) {
-      return { kind: 'friend', across };
-    }
-  }
-  let leader = null;
-  for (const obstacle of room.mil.vehicles.values()) {
-    if (obstacle === vehicle || !obstacle.alive || Math.abs(obstacle.v || 0) <= STILL_SPEED) {
-      continue;
-    }
-    const across = inBox(obstacle.x, obstacle.z, VEHICLES[obstacle.type].wid / 2);
-    if (across === null) {
-      continue;
-    }
-    const sameWay = Math.cos(obstacle.yaw - vehicle.yaw) > 0.5;
-    if (!sameWay) {
-      return { kind: 'oncoming', across, other: obstacle };
-    }
-    if (!leader || Math.abs(obstacle.v) < Math.abs(leader.v)) {
-      leader = obstacle;
-    }
-  }
-  return leader ? { kind: 'leader', speed: Math.abs(leader.v) } : null;
-}
-
 function turningRadius(definition) {
   return definition.tracks ? 0 : definition.wheelbase / Math.tan(definition.steer);
 }
@@ -505,22 +459,9 @@ function canTurnTowards(vehicle, deltaX, deltaZ) {
   return length > 2 * turningRadius(VEHICLES[vehicle.type]) * cross + 1;
 }
 
-function blockerInput(vehicle, blocker, driveState, now) {
-  const away = blocker.across > 0 ? -0.3 : 0.3;
-  if (vehicle.v > 0.1) {
-    driveState.blockedSince = driveState.blockedSince || now;
-    return { thr: -1, steer: away, brake: false };
-  }
-  driveState.blockedSince = driveState.blockedSince || now;
-  if (now - driveState.blockedSince < BLOCKER_WAIT_MS) {
-    return { thr: 0, steer: 0, brake: true };
-  }
-  return { thr: 0.4, steer: away, brake: false };
-}
-
 function carInput(room, vehicle, route, driveState, now, slowNear) {
   const definition = VEHICLES[vehicle.type];
-  const reversing = driveState.reverseUntil > now;
+
   const point = projectedTarget(room, vehicle, route, CAR_LOOKAHEAD_M, CAR_LOOKAHEAD_GAIN);
   const future = futureTarget(vehicle, route);
   const deltaX = point[0] - vehicle.x;
@@ -535,9 +476,7 @@ function carInput(room, vehicle, route, driveState, now, slowNear) {
     1,
   );
   const cruise = definition.vmax * CRUISE_FRACTION;
-  let wanted = reversing
-    ? REVERSE_SPEED
-    : cruise * (CORNER_SPEED_MIN + (1 - CORNER_SPEED_MIN) * bend ** 3);
+  let wanted = cruise * (CORNER_SPEED_MIN + (1 - CORNER_SPEED_MIN) * bend ** 3);
   wanted = Math.min(wanted, slowNear);
   const speed = Math.abs(vehicle.v);
   let throttle = clamp(wanted - speed, 0, 1);
@@ -555,7 +494,7 @@ function carInput(room, vehicle, route, driveState, now, slowNear) {
   if (ahead > DIRECTION_CLEAR_AHEAD) {
     direction = 1;
   } else if (now >= (driveState.driveDirUntil || 0)) {
-    if (!canTurnTowards(vehicle, deltaX, deltaZ) !== reversing) {
+    if (!canTurnTowards(vehicle, deltaX, deltaZ)) {
       direction = 1;
     } else if (Math.abs(ahead) > DIRECTION_HYSTERESIS) {
       direction = Math.sign(ahead);
@@ -567,10 +506,7 @@ function carInput(room, vehicle, route, driveState, now, slowNear) {
   }
   let throttleInput = clamp(direction * throttle, -1, 0.8);
   let steer = clamp((localX * 5) / (1 + speed), -1, 1);
-  if (reversing) {
-    throttleInput = -0.7;
-  }
-  if (direction < 0 || reversing) {
+  if (direction < 0) {
     steer = -steer;
   }
   const facing = Math.abs(localZ / length);
@@ -579,21 +515,13 @@ function carInput(room, vehicle, route, driveState, now, slowNear) {
   return { thr: throttleInput, steer, brake: false, boost: true };
 }
 
-function tankInput(room, vehicle, route, driveState, now, slowNear) {
+function tankInput(room, vehicle, route, slowNear) {
   const point = projectedTarget(room, vehicle, route, TANK_LOOKAHEAD_M, TANK_LOOKAHEAD_GAIN);
   const deltaX = point[0] - vehicle.x;
   const deltaZ = point[1] - vehicle.z;
   const localX = deltaX * Math.cos(vehicle.yaw) - deltaZ * Math.sin(vehicle.yaw);
   const localZ = -deltaX * Math.sin(vehicle.yaw) - deltaZ * Math.cos(vehicle.yaw);
   const ahead = Math.abs(localZ) > Math.abs(localX);
-  const target = route.points[route.index];
-  if (
-    driveState.reverseUntil > now &&
-    ahead &&
-    distance(target[0], target[1], vehicle.x, vehicle.z) > WAYPOINT_DONE_M
-  ) {
-    return { thr: -Math.sign(localZ) * 0.5, steer: 0, brake: false, boost: true };
-  }
   let throttleInput = ahead ? Math.sign(localZ) : 0;
   if (Math.abs(vehicle.v) > slowNear) {
     throttleInput = 0;
@@ -621,9 +549,7 @@ function bridgeUnder(positionX, positionZ) {
   return null;
 }
 
-// A bridge is a corridor: no detours, no three-point turns. Hold a lane, keep moving the way the
-// vehicle already points, queue behind whatever is ahead, and clear wrecks out of the way.
-function bridgeInput(room, bot, vehicle, bridge, driveState, now, slowNear) {
+function bridgeInput(room, vehicle, bridge, driveState, now, slowNear) {
   const definition = VEHICLES[vehicle.type];
   const route = driveState.route;
   const first = bridge.pts[0];
@@ -652,11 +578,16 @@ function bridgeInput(room, bot, vehicle, bridge, driveState, now, slowNear) {
     route.last = route.points[route.index];
     route.index++;
   }
-  if (driveState.reverseUntil > now) {
-    return { thr: -0.6, steer: 0, brake: false };
-  }
-  const lane = clamp(bridge.hw - definition.wid / 2 - 0.5, 0, BRIDGE_LANE_M);
+  let lane = bridgeLane(room, driveState, vehicle, VEHICLES, bridge, directionX, directionZ, now);
   const along = (vehicle.x - first[0]) * axisX + (vehicle.z - first[1]) * axisZ;
+  if (lane === null) {
+    const toEntrance = sign > 0 ? along : span - along;
+    if (toEntrance <= definition.len / 2 + 1) {
+      return { thr: 0, steer: 0, brake: true };
+    }
+    driveState.reverseUntil = now + 250;
+    lane = clamp(bridge.hw - definition.wid / 2 - 0.5, 0, BRIDGE_LANE_M);
+  }
   const aimX = first[0] + axisX * along - directionZ * lane + directionX * BRIDGE_AIM_M;
   const aimZ = first[1] + axisZ * along + directionX * lane + directionZ * BRIDGE_AIM_M;
   const deltaX = aimX - vehicle.x;
@@ -666,69 +597,26 @@ function bridgeInput(room, bot, vehicle, bridge, driveState, now, slowNear) {
   const steer = definition.tracks
     ? clamp(localX * 0.6, -1, 1)
     : clamp((localX * 5) / (1 + speed), -1, 1);
-  let wanted = Math.min(definition.vmax * BRIDGE_SPEED_FRACTION, slowNear);
-  const stop = { thr: 0, steer: 0, brake: true };
-
-  // A parked or abandoned vehicle on the deck.
-  let jam = null;
-  for (const obstacle of room.mil.vehicles.values()) {
-    if (obstacle === vehicle || !obstacle.alive || Math.abs(obstacle.v || 0) > STILL_SPEED) {
-      continue;
-    }
-    const other = VEHICLES[obstacle.type];
-    if (other.kind === 'heli' && !obstacle.onGround) {
-      continue;
-    }
-    const offsetX = obstacle.x - vehicle.x;
-    const offsetZ = obstacle.z - vehicle.z;
-    const ahead = offsetX * directionX + offsetZ * directionZ;
-    const across = Math.abs(offsetX * directionZ - offsetZ * directionX);
-    if (
-      ahead > 0 &&
-      ahead < definition.len / 2 + other.len / 2 + 6 &&
-      across < definition.wid / 2 + other.wid / 2 + 0.3
-    ) {
-      jam = obstacle;
-      break;
-    }
-  }
-  if (jam) {
-    driveState.bridgeJamSince ||= now;
-    if (!jam.seats.some(Boolean) && now - driveState.bridgeJamSince > BRIDGE_TOW_AFTER_MS) {
-      // Nobody is coming back for it: drag it off the far end and park it beside the road.
-      const end = sign > 0 ? last : first;
-      jam.x = end[0] + directionX * 18 - directionZ * 8;
-      jam.z = end[1] + directionZ * 18 + directionX * 8;
-      jam.y = heightAt(jam.x, jam.z);
-      jam.v = 0;
-      jam.vx = jam.vy = jam.vz = 0;
-      driveState.bridgeJamSince = 0;
-    }
-    return stop;
-  }
-  driveState.bridgeJamSince = 0;
-
-  const blocker = senseAhead(room, bot, vehicle);
-  if (blocker?.kind === 'friend') {
-    driveState.blockedSince ||= now;
-    if (now - driveState.blockedSince < BRIDGE_FRIEND_WAIT_MS) {
-      return stop;
-    }
-    wanted = Math.min(wanted, 2);
-  } else {
-    driveState.blockedSince = 0;
-  }
-  if (blocker?.kind === 'oncoming') {
-    const otherWidth = VEHICLES[blocker.other.type].wid;
-    const fits = bridge.hw * 2 >= definition.wid + otherWidth + 1.2;
-    if (!fits && vehicle.id > blocker.other.id) {
-      // Too narrow for two: the other one has right of way.
-      return stop;
-    }
-    wanted = Math.min(wanted, 5);
-  }
-  if (blocker?.kind === 'leader') {
-    wanted = Math.min(wanted, Math.max(0, blocker.speed - 0.5));
+  const wanted = Math.min(
+    definition.vmax * BRIDGE_SPEED_FRACTION,
+    slowNear,
+    (driveState.bridgeBlock ?? null) !== null ? 4 : Infinity,
+  );
+  // In reverse the rear axle follows a point behind us in the same lane.
+  const rearError =
+    localX -
+    2 * BRIDGE_AIM_M * (directionX * Math.cos(vehicle.yaw) - directionZ * Math.sin(vehicle.yaw));
+  const recovery = maneuver(
+    room,
+    vehicle,
+    driveState,
+    now,
+    VEHICLES,
+    rayWorld,
+    clamp(rearError * 0.35, -1, 1),
+  );
+  if (recovery) {
+    return recovery;
   }
   if (speed > wanted + 1.5) {
     return { thr: 0, steer, brake: true };
@@ -747,10 +635,6 @@ export function drive(room, bot, vehicle, destination, now, arriveM = ARRIVE_M) 
     vehicle.botInput = { thr: 0, steer: 0, brake: true };
     return Math.abs(vehicle.v) < 0.8;
   }
-  if (toEnd < 30 && (vehicle.stuckWatch?.events.length ?? 0) > 0) {
-    vehicle.botInput = { thr: 0, steer: 0, brake: true };
-    return Math.abs(vehicle.v) < 0.8;
-  }
   keepOnRoute(room, driveState, vehicle, destination, now);
   const route = driveState.route;
   let target = route.points[route.index];
@@ -765,7 +649,6 @@ export function drive(room, bot, vehicle, destination, now, arriveM = ARRIVE_M) 
   if (bridge) {
     const input = bridgeInput(
       room,
-      bot,
       vehicle,
       bridge,
       driveState,
@@ -777,21 +660,25 @@ export function drive(room, bot, vehicle, destination, now, arriveM = ARRIVE_M) 
       return false;
     }
   }
+  driveState.bridgeBlock = null;
   checkAvoid(room, vehicle, route, now);
-  const blocker = senseAhead(room, bot, vehicle);
-  if (blocker && (blocker.kind === 'friend' || blocker.kind === 'oncoming')) {
-    vehicle.botInput = blockerInput(vehicle, blocker, driveState, now);
+  const recovery = maneuver(room, vehicle, driveState, now, VEHICLES, rayWorld);
+  if (recovery) {
+    vehicle.botInput = recovery;
     return false;
   }
-  driveState.blockedSince = 0;
-  let slowNear = toEnd < ARRIVE_SLOW_M ? ARRIVE_SLOW_SPEED : Infinity;
-  if (blocker?.kind === 'leader') {
-    slowNear = Math.min(slowNear, Math.max(0, blocker.speed - 0.5));
-  }
+  const slowNear = toEnd < ARRIVE_SLOW_M ? ARRIVE_SLOW_SPEED : Infinity;
   const definition = VEHICLES[vehicle.type];
   vehicle.botInput = definition.tracks
-    ? tankInput(room, vehicle, route, driveState, now, slowNear)
+    ? tankInput(room, vehicle, route, slowNear)
     : carInput(room, vehicle, route, driveState, now, slowNear);
+  if (
+    vehicle.botInput.thr < 0 &&
+    vehicle.v <= 0.3 &&
+    traffic(room, vehicle, VEHICLES, rayWorld, true)
+  ) {
+    vehicle.botInput = { thr: 0, steer: 0, brake: true };
+  }
   return false;
 }
 

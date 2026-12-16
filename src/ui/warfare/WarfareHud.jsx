@@ -877,10 +877,12 @@ export default function WarfareHud({ hud, engine }) {
           </div>
           <Vitals hud={hud} mil={mil} />
           <AmmoBox hud={hud} mil={mil} />
-          {mil.veh && <VehHud v={mil.veh} />}
-          {mil.interact && !interfaceState && !mil.mapOpen && (
-            <div className={`mprompt ${mil.veh ? 'up' : ''}`}>{mil.interact}</div>
-          )}
+          <div className="wf-above">
+            {mil.interact && !interfaceState && !mil.mapOpen && (
+              <div className="mprompt">{mil.interact}</div>
+            )}
+            {mil.veh && <VehHud v={mil.veh} />}
+          </div>
           {(mil.using || (mil.holding?.p ?? null) !== null) && (
             <div className="mprogress">
               <span>

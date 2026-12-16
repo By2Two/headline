@@ -47,7 +47,7 @@ const NEAR_FAR_START_M = 60;
 const NEAR_FAR_SPAN_M = 300;
 const MINIGUN_SOUND_GAP_S = 0.1;
 // Vehicle weapons fire fast and their samples are hot, so they play well below a rifle shot.
-const VEHICLE_SHOT_GAIN = { minigun: 0.26, hmg: 0.6, autocannon: 0.7 };
+const VEHICLE_SHOT_GAIN = { minigun: 0.16, hmg: 0.6, autocannon: 0.7 };
 // Tracked vehicles were drowning everything else out.
 const LOOP_VOLUME = { tank: 0.4, ifv: 0.55, apc: 0.7 };
 const LOOP_FILES = {

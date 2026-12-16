@@ -1,3 +1,4 @@
+import { boardingRules } from '../boarding.js';
 import { canCapture } from '../../shared/milsim/maps.js';
 import { HEADGEAR, OUTFITS, FACES, SKINS as SKIN_TONES, encodeLook } from '../../shared/look.js';
 import { MW } from '../../shared/milsim/weapons.js';
@@ -20,6 +21,7 @@ import {
   TERRAIN,
   roadDistanceAt,
   waterAt,
+  waterDepth,
 } from '../../shared/milsim/terrain.js';
 import { MAPDATA, solidsNear, rayWorld } from '../../shared/milsim/world.js';
 import { createMilMoveState, stepMil } from '../../shared/milsim/movement.js';
@@ -123,7 +125,7 @@ export function pickBotRoles(room) {
     const bots = [...room.players.values()]
       .filter((other) => other.isBot && other.team === team)
       .sort((left, right) => left.id - right.id);
-    const nLogi = bots.length >= 5 ? Math.max(1, Math.round(bots.length * 0.1)) : 0;
+    const nLogi = bots.length >= 3 ? Math.min(2, Math.max(1, Math.round(bots.length / 8))) : 0;
     bots.forEach((bot, index) => {
       const classId = index < nLogi ? 'engineer' : CLASS_CYCLE[index % CLASS_CYCLE.length];
       const role = index < nLogi ? 'logi' : roleOfClass(classId);
@@ -214,6 +216,26 @@ function viaBridge(bot, pointX, pointZ) {
   if (!MAPDATA.bridges.length || onBridge(bot.pos[0], bot.pos[2])) {
     return [pointX, pointZ];
   }
+  // Only divert to the viaduct if the intended walk crosses deep water.
+  const deltaX = pointX - bot.pos[0];
+  const deltaZ = pointZ - bot.pos[2];
+  if (
+    Math.min(bot.pos[0], pointX) > -150 ||
+    Math.min(bot.pos[2], pointZ) > 470 ||
+    Math.max(bot.pos[2], pointZ) < 275
+  )
+    return [pointX, pointZ];
+  const steps = Math.ceil(Math.hypot(deltaX, deltaZ) / 9);
+  let crosses = false;
+  for (let step = 1; step < steps; step++) {
+    if (
+      waterDepth(bot.pos[0] + (deltaX * step) / steps, bot.pos[2] + (deltaZ * step) / steps) > 0.65
+    ) {
+      crosses = true;
+      break;
+    }
+  }
+  if (!crosses) return [pointX, pointZ];
   const mySide = riverSide(bot.pos[0], bot.pos[2]);
   if (mySide === riverSide(pointX, pointZ)) {
     return [pointX, pointZ];
@@ -422,7 +444,26 @@ function walkTo(room, bot, now, targetX, targetZ, out, sprintFar = true, options
     blocked ||
     waterAt(bot.pos[0] + forwardX * 4, bot.pos[1], bot.pos[2] + forwardZ * 4) > 1.3
   ) {
-    bot.dodge = bot.dodge || (Math.random() < 0.5 ? 1 : -1);
+    if (!bot.dodge) {
+      const clearance = (side) => {
+        const yaw = out.yaw + side * 1.1;
+        const forwardX = -Math.sin(yaw);
+        const forwardZ = -Math.cos(yaw);
+        if (waterAt(bot.pos[0] + forwardX * 4, bot.pos[1], bot.pos[2] + forwardZ * 4) > 1.3) {
+          return 0;
+        }
+        return (
+          rayWorld(
+            room.mil.world,
+            [bot.pos[0], bot.pos[1] + 1, bot.pos[2]],
+            [forwardX, 0, forwardZ],
+            6,
+            { skip: (box) => box.soft },
+          )?.t ?? 6
+        );
+      };
+      bot.dodge = clearance(1) > clearance(-1) ? 1 : -1;
+    }
     bot.dodgeUntil = now + 900;
   }
   if (now < (bot.dodgeUntil || 0)) {
@@ -488,59 +529,18 @@ function freeSeat(transport, bot) {
   ) {
     return target.seat;
   }
-  const index = transport.seats.findIndex(
-    (sector, index) => index > 0 && !sector && !(transport.type === 'truck'),
-  );
+  const index = transport.seats.findIndex((sector, index) => index > 0 && !sector);
   return index > 0 ? index : -1;
 }
 
-function humanRide(room, bot) {
-  let best = null;
-  let bestDistance = 90;
-  for (const candidateVehicle of room.mil.vehicles.values()) {
-    if (
-      !candidateVehicle.alive ||
-      candidateVehicle.team !== bot.team ||
-      !candidateVehicle.driver ||
-      VEHICLES[candidateVehicle.type].cargo
-    ) {
-      continue;
-    }
-    const driver = room.players.get(candidateVehicle.driver);
-    if (!driver || driver.isBot) {
-      continue;
-    }
-    const slow =
-      VEHICLES[candidateVehicle.type].kind === 'heli'
-        ? candidateVehicle.onGround ||
-          Math.hypot(candidateVehicle.vx, candidateVehicle.vy, candidateVehicle.vz) < 2
-        : Math.abs(candidateVehicle.v) < 2;
-    if (!slow) {
-      continue;
-    }
-    const distance = dist2(candidateVehicle.x, candidateVehicle.z, bot.pos[0], bot.pos[2]);
-    if (distance < bestDistance && freeSeat(candidateVehicle, bot) > 0) {
-      bestDistance = distance;
-      best = candidateVehicle;
-    }
-  }
-  return best;
-}
-
-function boardVehicle(room, bot, now, api, target, out) {
-  const seat = freeSeat(target, bot);
-  if (seat <= 0) {
-    return false;
-  }
-  if (dist2(target.x, target.z, bot.pos[0], bot.pos[2]) < VEHICLES[target.type].len / 2 + 2.5) {
-    if (api.enter(room, bot, { id: target.id, s: seat })) {
-      bot.bot.rideSince = now;
-    }
-  } else {
-    walkTo(room, bot, now, target.x, target.z, out);
-  }
-  return true;
-}
+const { findRide, board, approaching } = boardingRules(
+  VEHICLES,
+  VEH_RANK,
+  rankOf,
+  freeSeat,
+  walkTo,
+  takeWheel,
+);
 
 function chooseVehicle(room, bot, dGoal, enemyGoal) {
   const rank = rankOf(bot.xp);
@@ -613,7 +613,7 @@ const WAYPOINT_DONE_M = 2.5;
 const PATHS_PER_TICK = 1;
 const EXIT_UNDER_FIRE_M = 40;
 const BURNING_HP = 0.15;
-const TENT_WALK_M = 60;
+const TENT_WALK_M = 130;
 
 function orderNodes(room, bot) {
   const nodes = room.mil.sectors.map((sector, index) => ({
@@ -826,50 +826,8 @@ function digInTowards(room, bot, direction, now, holdMs = between(COVER_HOLD_MS)
   }
 }
 
-function nearbyVehicleWithSeat(room, bot, now) {
-  let best = null;
-  let bestDistance = VEHICLE_SEARCH_M;
-  for (const candidate of room.mil.vehicles.values()) {
-    const definition = VEHICLES[candidate.type];
-    if (
-      !candidate.alive ||
-      candidate.team !== bot.team ||
-      candidate.logiBot ||
-      definition.cargo ||
-      candidate.hp < definition.hp * BURNING_HP
-    ) {
-      continue;
-    }
-    if (definition.kind === 'heli' && !candidate.botFly) {
-      continue;
-    }
-    if (
-      ((candidate.stuckUntil ?? 0) > now || (candidate.dropUntil ?? 0) > now) &&
-      !candidate.driver
-    ) {
-      continue;
-    }
-    const driver = candidate.driver && room.players.get(candidate.driver);
-    if (driver && !driver.isBot) {
-      continue;
-    }
-    if (!candidate.driver && rankOf(bot.xp) < (VEH_RANK[candidate.type] || 0)) {
-      continue;
-    }
-    const seat = candidate.driver ? freeSeat(candidate, bot) : 0;
-    if (
-      seat < 0 ||
-      ridersComing(room, candidate) >= seatsFree(candidate) + (candidate.driver ? 0 : 1)
-    ) {
-      continue;
-    }
-    const distance = dist2(candidate.x, candidate.z, bot.pos[0], bot.pos[2]);
-    if (distance < bestDistance) {
-      bestDistance = distance;
-      best = candidate;
-    }
-  }
-  return best;
+function nearbyVehicleWithSeat(room, bot, now, need = 1) {
+  return findRide(room, bot, now, VEHICLE_SEARCH_M, false, need);
 }
 
 function ravenOrders(room, bot, now) {
@@ -891,6 +849,16 @@ function ravenOrders(room, bot, now) {
       return;
     }
     leaveCover(room, bot);
+  }
+  if (state.targetVehicle) {
+    return;
+  }
+  if (!hasTarget(bot)) {
+    const ride = findRide(room, bot, now, 100, true);
+    if (ride) {
+      state.targetVehicle = ride.id;
+      return;
+    }
   }
   const atBase =
     dist2(ownBase(bot).x, ownBase(bot).z, bot.pos[0], bot.pos[2]) < ownBase(bot).r + 40;
@@ -1013,18 +981,20 @@ function takeWheel(room, bot, target, now) {
   if (!SECTORS.some((sector) => sector.id === state.goal)) {
     newAttackOrder(room, bot, orderNodes(room, bot), now);
   }
+  target.stuckWatch = null;
+  target.watch = null;
   if (VEHICLES[target.type].kind === 'heli') {
     target.botFly = {
       goal: state.goal,
       phase: 'board',
-      departAt: now + 12000,
+      departAt: Math.max(now + 12000, (room.mil.prepUntil || 0) + 3500),
       attack: target.type === 'gunship',
       wantGunner: target.type === 'gunship',
     };
   } else {
     target.botDrive = {
       goal: state.goal,
-      departAt: now + 8000,
+      departAt: Math.max(now + 8000, (room.mil.prepUntil || 0) + 2500),
       heavy: !!VEHICLES[target.type].heavyArmor,
     };
   }
@@ -1036,34 +1006,15 @@ function ravenFight(room, bot, now, skill, api, out) {
     state.orderAt = now + ORDER_TICK_MS * (0.9 + Math.random() * 0.2);
     ravenOrders(room, bot, now);
   }
-  if (state.targetVehicle) {
-    const vehicle = room.mil.vehicles.get(state.targetVehicle);
-    const seat = vehicle && vehicle.alive ? (vehicle.driver ? freeSeat(vehicle, bot) : 0) : -1;
-    if (seat < 0) {
-      state.targetVehicle = null;
-    } else if (
-      dist2(vehicle.x, vehicle.z, bot.pos[0], bot.pos[2]) <
-      VEHICLES[vehicle.type].len / 2 + 2.5
-    ) {
-      if (api.enter(room, bot, { id: vehicle.id, s: seat })) {
-        state.rideSince = now;
-        state.hasPath = false;
-        if (seat === 0 && !vehicle.botDrive && !vehicle.botFly) {
-          takeWheel(room, bot, vehicle, now);
-        }
-      }
-      state.targetVehicle = null;
-      return;
-    } else {
-      walkTo(room, bot, now, vehicle.x, vehicle.z, out, false);
-      return;
-    }
+  if (state.targetVehicle && board(room, bot, now, api, out)) {
+    return;
   }
   const goalSector = SECTORS.find((sector) => sector.id === state.goal);
   const goalDistance = goalSector ? dist2(goalSector.x, goalSector.z, bot.pos[0], bot.pos[2]) : 0;
   const atBase = dist2(ownBase(bot).x, ownBase(bot).z, bot.pos[0], bot.pos[2]) < 220;
   if (
     goalDistance > MIL.botWalkDist &&
+    !(state.noCarUntil > now) &&
     atBase &&
     now >= (state.vehPlanAt || 0) &&
     !hasTarget(bot)
@@ -1153,6 +1104,77 @@ function ravenVehicleExit(room, bot, vehicle, now, api) {
   return false;
 }
 
+// Pull-offs on the island road network. The engineer still has to find
+// a legal patch of ground and pay for the radio from the truck.
+const approaches = [
+  [
+    [50, -390],
+    [-520, -472],
+    [640, -780],
+    [-320, -110],
+    [800, -80],
+  ],
+  [
+    [90, 320],
+    [470, 830],
+    [980, 560],
+    [-305, 675],
+    [513, 260],
+  ],
+];
+function forwardStop(room, bot, truck, now) {
+  const state = bot.bot;
+  const bases = [...room.mil.fobs.values()];
+  const own = bases.filter((base) => base.team === bot.team);
+  const crews = [...room.players.values()].filter(
+    (other) =>
+      other !== bot && other.alive && other.team === bot.team && other.bot?.phase === 'establish',
+  );
+  // Leave room for a player-built base and refill existing sites first.
+  if (
+    own.length + crews.length >= MIL.maxFobs - 1 ||
+    own.some((base) => base.store < 450) ||
+    !bot.inv.items.shovel ||
+    truck.cargo < MIL.fobCost + 450 ||
+    state.nextBase > now
+  )
+    return null;
+  const eligible = approaches[bot.team].filter(
+    ([east, north]) =>
+      !bases.some((base) => dist2(east, north, base.x, base.z) < MIL.fobMinDist + 32) &&
+      !crews.some((other) => dist2(east, north, ...other.bot.dest) < MIL.fobMinDist + 32),
+  );
+  return eligible.find((stop) => stop !== state.failedStop) || eligible[0];
+}
+
+function establishBase(room, bot, truck, api, now) {
+  const state = bot.bot;
+  state.phase = null;
+  state.nextBase = now + 45000;
+  state.failedStop = state.dest;
+  const [rearX, , rearZ] = api.rearOf(truck);
+  for (const radius of [8, 10, 12]) {
+    for (let index = 0; index < 16; index++) {
+      const angle = truck.yaw + (index * Math.PI) / 8;
+      const east = rearX + Math.cos(angle) * radius;
+      const north = rearZ - Math.sin(angle) * radius;
+      if (
+        roadDistanceAt(east, north) < BUILD_ROAD_CLEAR_M ||
+        dist2(east, north, bot.pos[0], bot.pos[2]) > MIL.buildReach + 2
+      )
+        continue;
+      if (api.build(room, bot, { k: 'fob', x: east, z: north, rot: 0 })) {
+        state.phase = 'unload';
+        state.dest = [east, north];
+        state.sector = null;
+        state.failedStop = null;
+        state.nextBase = now + 90000;
+        return;
+      }
+    }
+  }
+}
+
 const PARK_ARRIVE_M = 3;
 function logiRole(room, bot, now, skill, api, out) {
   const state = bot.bot;
@@ -1170,6 +1192,7 @@ function logiRole(room, bot, now, skill, api, out) {
   }
   if (!truck) {
     state.truck = 0;
+    state.buildAfter = 0;
     state.phase = null;
     if (state.fightUntil > now) {
       return ravenFight(room, bot, now, skill, api, out);
@@ -1215,6 +1238,12 @@ function logiRole(room, bot, now, skill, api, out) {
     }
     return;
   }
+  if (state.phase === 'establish' && state.buildAfter && !bot.veh) {
+    if (now < state.buildAfter) return;
+    state.buildAfter = 0;
+    establishBase(room, bot, truck, api, now);
+    return;
+  }
   if (bot.veh !== truck.id) {
     if (state.fightUntil > now) {
       return ravenFight(room, bot, now, skill, api, out);
@@ -1246,16 +1275,29 @@ function logiRole(room, bot, now, skill, api, out) {
         dist2(candidate.x, candidate.z, truck.x, truck.z) +
         (mil.points[candidate.id].stock < MIL.truckMax * 0.6 ? 2500 : 0) +
         (busy(candidate) ? 1500 : 0);
-      const supplyPoint =
-        [...SUPPLY_POINTS]
-          .filter(
-            (positionX) =>
-              mil.points[positionX.id].stock > 300 && !(state.skipPt?.[positionX.id] > now),
-          )
-          .sort((left, right) => score(left) - score(right))[0] || SUPPLY_POINTS[0];
+      const supplyPoint = [...SUPPLY_POINTS]
+        .filter(
+          (positionX) =>
+            mil.points[positionX.id].stock > 300 && !(state.skipPt?.[positionX.id] > now),
+        )
+        .sort((left, right) => score(left) - score(right))[0];
+      if (!supplyPoint) {
+        state.phase = 'wait';
+        state.nextPick = now + 5000;
+        truck.botInput = { thr: 0, steer: 0, brake: true };
+        return;
+      }
       state.phase = 'load';
       state.dest = [supplyPoint.x, supplyPoint.z];
     } else {
+      const stop = forwardStop(room, bot, truck, now);
+      if (stop) {
+        state.phase = 'establish';
+        state.dest = stop;
+        state.route = null;
+        state.sector = null;
+        return;
+      }
       const cands = [];
       for (const supplyTent of MAPDATA.supplyTents) {
         const sector = mil.sectors.find((positionX) => positionX.id === supplyTent.sector);
@@ -1282,8 +1324,15 @@ function logiRole(room, bot, now, skill, api, out) {
           hot: false,
         });
       }
+      const reserved = [...room.players.values()].filter(
+        (other) =>
+          other !== bot && other.alive && other.team === bot.team && other.bot?.phase === 'unload',
+      );
       for (const candidate of cands) {
         candidate.score =
+          (reserved.some((other) => dist2(candidate.x, candidate.z, ...other.bot.dest) < 20)
+            ? 0.1
+            : 1) *
           candidate.need *
           (candidate.hot ? 0.25 : 1) *
           (600 / (400 + dist2(candidate.x, candidate.z, truck.x, truck.z)));
@@ -1352,8 +1401,44 @@ function logiRole(room, bot, now, skill, api, out) {
   if (!state.phase) {
     return;
   }
-  const arrived = drive(room, bot, truck, destination, now);
+  if (truck.loading) {
+    truck.botInput = { thr: 0, steer: 0, brake: true };
+    return;
+  }
+  if (state.phase === 'unload') {
+    const recipient = api.unloadTarget(room, bot.team, truck);
+    if (recipient && dist2(recipient.x, recipient.z, ...destination) < 2) {
+      truck.botInput = { thr: 0, steer: 0, brake: true };
+      if (Math.abs(truck.v) < 0.8) {
+        if (
+          truck.cargo < 5 ||
+          recipient.ref.store >= recipient.max - 1 ||
+          !api.load(room, bot, { id: truck.id, on: 1, k: 'unload' })
+        ) {
+          state.phase = null;
+        }
+      }
+      return;
+    }
+    if (
+      !state.sector &&
+      ![...mil.fobs.values()].some(
+        (base) => base.team === bot.team && dist2(base.x, base.z, ...destination) < 2,
+      )
+    ) {
+      state.phase = null;
+      return;
+    }
+  }
+  const radius = state.phase === 'load' ? 25 : state.phase === 'establish' ? 6 : 8;
+  const arrived = drive(room, bot, truck, destination, now, radius);
   if (!arrived) {
+    return;
+  }
+  if (state.phase === 'establish') {
+    truck.botInput = { thr: 0, steer: 0, brake: true };
+    state.buildAfter = now + 1200;
+    api.leave(room, bot);
     return;
   }
   if (state.phase === 'load') {
@@ -1406,7 +1491,9 @@ function pilotHeli(room, bot, vehicle, now, deltaTime, api) {
     vehicle.botInput = { engine: true, coll: -1, yaw: 0, pitch: 0, roll: 0 };
     const waiting = vehicle.seats.some((sector, index) => index > 0 && !sector);
     const gunnerOk = !flight.wantGunner || vehicle.seats[VEH_GUNS[vehicle.type]?.seat];
-    if ((now >= flight.departAt || !waiting) && gunnerOk) {
+    const boarding =
+      waiting && now < flight.departAt + RIDER_WAIT_MAX_MS && approaching(room, vehicle) > 0;
+    if ((now >= flight.departAt || !waiting) && gunnerOk && !boarding) {
       flight.phase = flight.attack ? 'orbit' : 'go';
       flight.lz = flight.attack ? null : pickLZ(room, bot.team, flight.goal);
       if (!flight.attack && !flight.lz) {
@@ -1492,6 +1579,12 @@ const STUCK_MAX_EVENTS = 2;
 const STUCK_EVENT_LIFETIME_MS = 30000;
 const STUCK_ABANDON_MS = 60000;
 function vehicleStuck(room, bot, vehicle, now, api) {
+  if (vehicle.botInput?.brake) {
+    if (vehicle.stuckWatch) {
+      vehicle.stuckWatch.at = now;
+    }
+    return false;
+  }
   const watch = (vehicle.stuckWatch ||= { x: vehicle.x, z: vehicle.z, at: now, events: [] });
   if (dist2(vehicle.x, vehicle.z, watch.x, watch.z) > STUCK_MOVE_M) {
     watch.x = vehicle.x;
@@ -1523,15 +1616,6 @@ const PLAYER_WAIT_M = 25;
 function seatsFree(vehicle) {
   return vehicle.seats.filter((sector, index) => index > 0 && !sector).length;
 }
-function ridersComing(room, vehicle) {
-  let count = 0;
-  for (const other of room.players.values()) {
-    if (other.isBot && other.alive && !other.veh && other.bot?.targetVehicle === vehicle.id) {
-      count++;
-    }
-  }
-  return count;
-}
 function playerApproaching(room, vehicle, team) {
   for (const other of room.players.values()) {
     if (other.isBot || !other.alive || other.veh || other.team !== team) {
@@ -1551,13 +1635,12 @@ function waitForRiders(room, bot, vehicle, now, departAt) {
   if (!seatsFree(vehicle) || Math.abs(vehicle.v) > 4) {
     return false;
   }
-  if (playerApproaching(room, vehicle, bot.team)) {
-    return true;
-  }
   if (now > departAt + RIDER_WAIT_MAX_MS) {
     return false;
   }
-  return now < departAt || ridersComing(room, vehicle) > 0;
+  return (
+    now < departAt || playerApproaching(room, vehicle, bot.team) || approaching(room, vehicle) > 0
+  );
 }
 
 function driveRole(room, bot, vehicle, now, api) {
@@ -1658,7 +1741,8 @@ function passengerRole(room, bot, vehicle, now, api) {
   const state = bot.bot;
   const heli = VEHICLES[vehicle.type].kind === 'heli';
   const stopped = heli ? vehicle.onGround : Math.abs(vehicle.v) < 1;
-  state.stopT = stopped ? (state.stopT || 0) + 1 / 30 : 0;
+  state.stoppedSince = stopped ? (state.stoppedSince ?? now) : null;
+  state.stopT = stopped ? (now - state.stoppedSince) / 1000 : 0;
   const sector = SECTORS.find((sector) => sector.id === state.goal);
   const nearGoal = sector && dist2(vehicle.x, vehicle.z, sector.x, sector.z) < sector.r + 260;
   const awayFromBase = dist2(vehicle.x, vehicle.z, ownBase(bot).x, ownBase(bot).z) > 300;
@@ -1667,6 +1751,8 @@ function passengerRole(room, bot, vehicle, now, api) {
     (nearGoal || awayFromBase) &&
     now - (state.rideSince || 0) > 8000
   ) {
+    state.skipRide = vehicle.id;
+    state.skipUntil = now + 25000;
     api.leave(room, bot);
   }
 }
@@ -1708,6 +1794,35 @@ function medicRevive(room, bot, now, api, out) {
   return true;
 }
 
+// A single volunteer per team collects a transport during preparation.
+// Anyone can claim a seat once it is parked at the motor pool.
+function prepareTransport(room, bot, now, api, out) {
+  const crew = [...room.players.values()].filter(
+    (other) =>
+      other.isBot &&
+      other.alive &&
+      !other.downed &&
+      other.team === bot.team &&
+      other.role !== 'logi',
+  );
+  if (crew.length < 2 || crew[0] !== bot || bot.bot.transportRetry > now) return;
+  if (
+    [...room.mil.vehicles.values()].some(
+      (vehicle) => vehicle.team === bot.team && vehicle.alive && vehicle.type === 'transport',
+    )
+  )
+    return;
+  const tent = MAPDATA.vtents.find((site) => site.team === bot.team && site.kind === 'car');
+  if (!tent) return;
+  if (dist2(bot.pos[0], bot.pos[2], tent.x, tent.z) > 6) {
+    walkTo(room, bot, now, tent.x, tent.z, out);
+    return;
+  }
+  const vehicle = api.vspawn(room, bot, { tent: tent.id, k: 'transport' });
+  bot.bot.transportRetry = now + 5000;
+  if (vehicle) bot.bot.targetVehicle = vehicle.id;
+}
+
 export function updateMilBot(room, bot, now, deltaTime, api) {
   const skill = SKILL[bot.skill] || SKILL.normal;
   bot.bot ||= {};
@@ -1715,8 +1830,15 @@ export function updateMilBot(room, bot, now, deltaTime, api) {
     return;
   }
   if (room.mil.prepUntil && now < room.mil.prepUntil) {
-    const ride = !bot.veh && humanRide(room, bot);
-    if (ride) {
+    if (bot.veh) {
+      return;
+    }
+    if (bot.role !== 'logi' && !bot.bot.targetVehicle && now >= (bot.bot.rideSearchAt || 0)) {
+      bot.bot.rideSearchAt = now + 600;
+      const ride = findRide(room, bot, now, 100, true) || nearbyVehicleWithSeat(room, bot, now);
+      bot.bot.targetVehicle = ride?.id;
+    }
+    {
       const out = {
         fwd: 0,
         sprint: false,
@@ -1726,7 +1848,14 @@ export function updateMilBot(room, bot, now, deltaTime, api) {
         yaw: bot.yaw,
         pitch: 0,
       };
-      boardVehicle(room, bot, now, api, ride, out);
+      if (bot.role === 'logi') {
+        logiRole(room, bot, now, skill, api, out);
+      } else if (bot.bot.targetVehicle) {
+        board(room, bot, now, api, out);
+      } else {
+        prepareTransport(room, bot, now, api, out);
+        if (!out.fwd) return;
+      }
       bot.yaw = out.yaw;
       if (!bot.veh) {
         stepMil(
@@ -1735,7 +1864,7 @@ export function updateMilBot(room, bot, now, deltaTime, api) {
             fwd: out.fwd,
             right: 0,
             jump: false,
-            jumpPress: false,
+            jumpPress: !!out.jumpPress,
             walk: false,
             crouch: false,
             prone: false,
@@ -1775,6 +1904,7 @@ export function updateMilBot(room, bot, now, deltaTime, api) {
     if (
       bot.seat === 0 &&
       !vehicle.loading &&
+      !vehicle.botInput?.brake &&
       ((bot.role === 'logi' && bot.bot.phase !== 'wait') ||
         (vehicle.botDrive && now >= vehicle.botDrive.departAt && !vehicle.botDrive.holding))
     ) {
@@ -1863,7 +1993,12 @@ export function updateMilBot(room, bot, now, deltaTime, api) {
   }
   const moving = out.fwd > 0;
   const fighting = hasTarget(bot);
-  if (moving && !fighting && bot.bot.hasPath && now >= 0) {
+  if (
+    moving &&
+    !fighting &&
+    (bot.bot.hasPath || (bot.bot.targetVehicle && out.sprint)) &&
+    now >= 0
+  ) {
     startSprint(bot, now);
   }
   const sprinting = moving && !fighting && isSprinting(bot, now) && bot.ms.st > 0.15;

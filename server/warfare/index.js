@@ -1,3 +1,5 @@
+import { terrainSmokeField } from '../../shared/smoke.js';
+import { NADE } from '../../shared/nade.js';
 import { MIL_MAPS, mapId } from '../../shared/warfare/maps.js';
 import { TICK_MS, PLAYER } from '../../shared/constants.js';
 import { pelletDirs } from '../../shared/pellets.js';
@@ -220,6 +222,7 @@ function resetMil(room, first = false) {
     bullets: [],
     rockets: [],
     nades: [],
+    smokes: [],
     shells: [],
     structId: 1,
     vehId: 1,
@@ -2422,7 +2425,7 @@ function handleNade(room, player, message, now) {
     owner: player,
     w: weaponIndex,
     kind: weapon.grenade,
-    n: nadeStartMil(origin, direction, !!message.lob),
+    n: nadeStartMil(origin, direction, !!message.lob, room.mil.world),
     t0: now,
     acc: 0,
   });
@@ -2440,6 +2443,9 @@ function handleNade(room, player, message, now) {
 
 function tickNades(room, now) {
   const mil = room.mil;
+  if (mil.smokes.length) {
+    mil.smokes = mil.smokes.filter((smoke) => smoke.until > now);
+  }
   mil.nades = mil.nades.filter((nade) => {
     nade.acc += TICK_MS;
     while (nade.acc >= NADE_MIL.dt * 1000) {
@@ -2453,15 +2459,14 @@ function tickNades(room, now) {
       return false;
     }
     if (nade.kind === 'smoke' && (nade.n.rest || now - nade.t0 >= NADE_MIL.smokeMaxMs)) {
-      api.broadcast(room, {
-        t: 'smoke',
-        id: nade.id,
-        p: [
-          roundToTwoDecimals(nade.n.x),
-          roundToTwoDecimals(nade.n.y),
-          roundToTwoDecimals(nade.n.z),
-        ],
+      const position = [nade.n.x, nade.n.y, nade.n.z].map(roundToTwoDecimals);
+      mil.smokes.push({
+        p: position,
+        field: terrainSmokeField(position, mil.world, heightAt),
+        start: now,
+        until: now + NADE.smokeMs,
       });
+      api.broadcast(room, { t: 'smoke', id: nade.id, p: position });
       return false;
     }
     return true;

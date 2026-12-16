@@ -1,3 +1,4 @@
+import { smokeBlocks } from '../../shared/smoke.js';
 import { MW } from '../../shared/milsim/weapons.js';
 import { milClass, VEHICLES, ROCKET } from '../../shared/milsim/config.js';
 import { SURF, surfaceAt } from '../../shared/milsim/terrain.js';
@@ -285,7 +286,10 @@ export function canSee(room, bot, other, now, considerFov = false) {
       body.point[1] + rand(-1, 1) * spread[1],
       body.point[2] + rand(-1, 1) * spread[2],
     ];
-    if (clearLineMil(room.mil.world, eye, point)) {
+    if (
+      clearLineMil(room.mil.world, eye, point) &&
+      !smokeBlocks(room.mil.smokes, eye, point, now)
+    ) {
       return true;
     }
   }
@@ -753,9 +757,11 @@ export function brainUpdate(room, bot, now, deltaTime, api, context) {
     const point = aimPoint(room, bot, now);
     wantYaw = Math.atan2(-(point[0] - eye[0]), -(point[2] - eye[2]));
     wantPitch = Math.atan2(point[1] - eye[1], Math.hypot(point[0] - eye[0], point[2] - eye[2]));
-  } else if (context.sprinting && context.moveDir) {
-    wantYaw = Math.atan2(-context.moveDir[0], -context.moveDir[1]);
-    wantPitch = 0;
+  } else if (context.moveDir && !context.coverFacing && !isTakingFire(bot, now)) {
+    const heading = Math.atan2(-context.moveDir[0], -context.moveDir[1]);
+    const limit = context.sprinting ? 0 : 0.55;
+    wantYaw = heading + Math.max(-limit, Math.min(limit, wrap(wantYaw - heading)));
+    wantPitch = context.sprinting ? 0 : Math.max(-0.14, Math.min(0.14, wantPitch));
   }
   const step = (current, want) => {
     const diff = wrap(want - current);

@@ -1,9 +1,11 @@
+import { drawRunway } from '../islandScenery.js';
 import {
   HALF,
   TERRAIN,
   SURF,
   heightAt,
   TOWNS,
+  SECTORS,
   waterDepth,
 } from '../../../shared/warfare/terrain.js';
 import { MAPDATA } from '../../../shared/warfare/world.js';
@@ -63,7 +65,12 @@ export function mapCanvas() {
       pixels[offset + 1] = Math.min(255, (color[1] * (1 - alt * 0.3) + 120 * alt * 0.3) * shade);
       pixels[offset + 2] = Math.min(255, (color[2] * (1 - alt * 0.35) + 90 * alt * 0.35) * shade);
       pixels[offset + 3] = 255;
-      if (surface !== SURF.water) {
+      if (surface === SURF.water) {
+        const depth = Math.min(1, waterDepth(positionX, positionZ) / 20);
+        pixels[offset] = 132 - 49 * depth;
+        pixels[offset + 1] = 211 - 53 * depth;
+        pixels[offset + 2] = 211 - 31 * depth;
+      } else {
         const contourLevel = Math.floor(height / 10);
         const contourRight = Math.floor(heightAt(positionX + metersPerPixel, positionZ) / 10);
         const contourDown = Math.floor(heightAt(positionX, positionZ + metersPerPixel) / 10);
@@ -79,17 +86,12 @@ export function mapCanvas() {
   }
   context.putImageData(image, 0, 0);
   const toPixel = toPx;
-  context.strokeStyle = 'rgb(90,140,190)';
-  context.lineWidth = 12 / metersPerPixel;
+  context.save();
+  context.translate(toPixel(-1439), toPixel(-650));
+  drawRunway(context, 818 / metersPerPixel, 56 / metersPerPixel);
+  context.restore();
   context.lineCap = 'round';
   context.lineJoin = 'round';
-  context.beginPath();
-  TERRAIN.river.forEach(([positionX, positionZ], intensity) =>
-    intensity
-      ? context.lineTo(toPixel(positionX), toPixel(positionZ))
-      : context.moveTo(toPixel(positionX), toPixel(positionZ)),
-  );
-  context.stroke();
   for (const road of TERRAIN.roads) {
     const draw = (width, color) => {
       context.strokeStyle = color;
@@ -103,11 +105,11 @@ export function mapCanvas() {
       context.stroke();
     };
     if (road.kind === 'asphalt') {
-      draw(6, 'rgb(70,60,50)');
-      draw(4, 'rgb(240,200,90)');
+      draw(3.8, 'rgb(92,85,74)');
+      draw(2.45, 'rgb(245,231,188)');
     } else {
-      draw(4, 'rgb(110,90,60)');
-      draw(2, 'rgb(250,240,215)');
+      draw(2, 'rgb(131,111,85)');
+      draw(1.15, 'rgb(250,240,215)');
     }
   }
   context.fillStyle = 'rgba(60,50,45,0.85)';
@@ -153,7 +155,7 @@ export function mapCanvas() {
   context.lineWidth = 1;
   context.font = 'bold 10px Bahnschrift, Arial Narrow, sans-serif';
   context.fillStyle = 'rgba(20,30,50,0.75)';
-  for (let intensity = 0; intensity <= 20; intensity++) {
+  for (let intensity = 0; intensity * 100 < 2 * HALF; intensity++) {
     const lineSpacing = (intensity * 100 * MAP_PX) / (HALF * 2);
     context.beginPath();
     context.moveTo(lineSpacing, 0);
@@ -161,13 +163,14 @@ export function mapCanvas() {
     context.moveTo(0, lineSpacing);
     context.lineTo(MAP_PX, lineSpacing);
     context.stroke();
-    if (intensity < 20) {
+    if (intensity % 2 === 0) {
       context.fillText(String(intensity).padStart(2, '0'), lineSpacing + 2, 10);
       context.fillText(String(intensity).padStart(2, '0'), 2, lineSpacing + 11);
     }
   }
   context.textAlign = 'center';
   for (const town of TOWNS) {
+    if (SECTORS.some((sector) => sector.name === town.name)) continue;
     context.font = 'italic bold 15px Georgia, serif';
     context.lineWidth = 3;
     context.strokeStyle = 'rgba(255,255,240,0.85)';

@@ -1,4 +1,4 @@
-import { buildIronLandmarks } from './ironpass.js';
+import { islandLandmarks, flagSites } from '../islandLandmarks.js';
 import {
   ACTIVE_MAP,
   selectTerrain,
@@ -1095,7 +1095,7 @@ export function structureFootprint(type, positionX, positionY, positionZ, rotati
 
 function buildMap() {
   DOORS.length = 0;
-  const random = rng(ACTIVE_MAP === 'ironpass' ? 20261007 : 20251004);
+  const random = rng(70219);
   const boxes = [];
   const lots = [];
   const props = [];
@@ -1336,134 +1336,22 @@ function buildMap() {
     });
   }
 
-  if (ACTIVE_MAP === 'ironpass') {
-    buildIronLandmarks({
-      boxes,
-      lots,
-      props,
-      heightAt,
-      box,
-      house,
-      warehouse,
-      container,
-      cylinder,
-      bunker,
-      guardTower,
-      commTower,
-      lineOf,
-      structureBoxes,
-      sectors: SECTORS,
-      random: random,
-    });
-  } else {
-    {
-      const { x: positionX, z: positionZ } = SECTORS[0];
-      add(house(boxes, positionX + 22, positionZ - 26, 0, 9, 16, 2, 'stone', false, random));
-      boxes.push(
-        ...structureBoxes(
-          'tower',
-          positionX + 22,
-          heightAt(positionX + 22, positionZ - 40),
-          positionZ - 40,
-          0,
-        ).map((box) => ({
-          ...box,
-          mat: box.mat === 'wood' ? 'stone' : box.mat,
-        })),
-      );
-      lots.push({ x: positionX + 22, z: positionZ - 40, w: 4, d: 8 });
-      add(bunker(boxes, positionX - 60, positionZ - 55, 0));
-      add(bunker(boxes, positionX + 70, positionZ + 30, 3));
-      lineOf(
-        boxes,
-        positionX - 40,
-        positionZ + 45,
-        positionX + 10,
-        positionZ + 45,
-        'stone',
-        1.1,
-        0.6,
-        [[positionX - 18, positionX - 12]],
-      );
-    }
-    {
-      const { x: positionX, z: positionZ } = SECTORS[1];
-      add(warehouse(boxes, positionX - 45, positionZ + 55, 0, 24, 14, 7));
-      add(warehouse(boxes, positionX + 35, positionZ + 70, 1, 22, 12, 6.5));
-      add(warehouse(boxes, positionX - 40, positionZ - 50, 0, 26, 14, 7, 'brick'));
-      add(warehouse(boxes, positionX + 45, positionZ - 40, 0, 20, 12, 6));
-      add(cylinder(boxes, positionX + 70, positionZ - 10 - 30, 3.2, 14, 'silo'));
-      add(cylinder(boxes, positionX + 78, positionZ - 10 - 30, 3.2, 14, 'silo'));
-      for (let step = 0; step < 6; step++) {
-        add(
-          container(
-            boxes,
-            positionX - 10 + (step % 3) * 7,
-            positionZ + 40 + Math.floor(step / 3) * 4,
-            0,
-            step % 2 ? 2 : 1,
-            step,
-          ),
-        );
-      }
-      for (let step = 0; step < 4; step++) {
-        add(
-          container(boxes, positionX + 10 + step * 4, positionZ - 60, 1, 1 + (step % 2), step + 2),
-        );
-      }
-      add(bunker(boxes, positionX - 30, positionZ + 18, 0));
-      add(bunker(boxes, positionX + 30, positionZ - 12, 2));
-    }
-    {
-      const { x: positionX, z: positionZ } = SECTORS[2];
-      commTower(boxes, positionX + 4, positionZ - 4);
-      lots.push({ x: positionX + 4, z: positionZ - 4, w: 6, d: 6 });
-      add(house(boxes, positionX - 14, positionZ + 8, 1, 10, 7, 1, 'concrete', false, random));
-      add(bunker(boxes, positionX + 30, positionZ - 30, 0));
-      add(bunker(boxes, positionX - 30, positionZ + 34, 2));
-      add(bunker(boxes, positionX + 34, positionZ + 26, 1));
-      add(guardTower(boxes, positionX - 28, positionZ - 24, 0));
-      for (let offset = 0; offset < 12; offset++) {
-        const angle = (offset / 12) * Math.PI * 2;
-        const road = 38;
-        const spotX = positionX + Math.cos(angle) * road;
-        const spotZ = positionZ + Math.sin(angle) * road;
-        if (offset % 3 === 1) {
-          continue;
-        }
-        boxes.push(
-          ...structureBoxes(
-            'sandbags',
-            spotX,
-            heightAt(spotX, spotZ),
-            spotZ,
-            Math.abs(Math.cos(angle)) > 0.7 ? 1 : 0,
-          ),
-        );
-      }
-    }
-    {
-      const { x: positionX, z: positionZ } = SECTORS[3];
-      add(house(boxes, positionX - 30, positionZ - 18, 0, 11, 9, 2, 'plaster2', false, random));
-      add(warehouse(boxes, positionX - 34, positionZ + 22, 1, 18, 11, 6.5, 'barn'));
-      const originX = positionX + 26;
-      const originZ = positionZ - 4;
-      lineOf(boxes, originX - 20, originZ - 20, originX + 20, originZ - 20, 'hesco', 2.2, 1.1);
-      lineOf(boxes, originX - 20, originZ + 20, originX + 20, originZ + 20, 'hesco', 2.2, 1.1, [
-        [originX - 4, originX + 4],
-      ]);
-      lineOf(boxes, originX - 20, originZ - 20, originX - 20, originZ + 20, 'hesco', 2.2, 1.1, [
-        [originZ - 4, originZ + 4],
-      ]);
-      lineOf(boxes, originX + 20, originZ - 20, originX + 20, originZ + 20, 'hesco', 2.2, 1.1);
-      lots.push({ x: originX, z: originZ, w: 44, d: 44 });
-      guardTower(boxes, originX - 16, originZ - 16, 0);
-      guardTower(boxes, originX + 16, originZ + 12, 2);
-      bunker(boxes, originX + 6, originZ - 4, 0, 6, 5);
-      fenceRect(boxes, positionX - 80, positionZ + 32, positionX - 52, positionZ + 70, 'n');
-    }
-  }
-
+  islandLandmarks({
+    boxes,
+    lots,
+    add,
+    free,
+    roadFree,
+    house,
+    warehouse,
+    container,
+    guardTower,
+    commTower,
+    bunker,
+    cylinder,
+    fenceRect,
+    random,
+  });
   const supplyTents = [];
   for (const sector of SECTORS) {
     let best = null;
@@ -1737,20 +1625,25 @@ function buildMap() {
 
   const roads = TERRAIN.roads;
   for (const town of TOWNS) {
+    // Pick lots on actual streets in this village, on both sides of each block.
+    const lotsByStreet = [];
+    for (const road of roads) {
+      for (let step = 1; step < road.pts.length - 1; step++) {
+        const [east, north] = road.pts[step];
+        if (road.riverAt[step] || Math.hypot(east - town.x, north - town.z) > town.r) continue;
+        for (const side of [-1, 1]) lotsByStreet.push({ road, step, side });
+      }
+    }
     let placed = 0;
-    for (let tries = 0; tries < 400 && placed < town.houses; tries++) {
-      const road = roads[Math.floor(random() * roads.length)];
-      const step = Math.floor(random() * (road.pts.length - 1));
+    while (lotsByStreet.length && placed < town.houses) {
+      const pick = Math.floor(random() * lotsByStreet.length);
+      const { road, step, side } = lotsByStreet.splice(pick, 1)[0];
       const [startX, startZ] = road.pts[step];
       const [endX, endZ] = road.pts[step + 1];
-      if (Math.hypot(startX - town.x, startZ - town.z) > town.r) {
-        continue;
-      }
       const deltaX = endX - startX;
       const deltaZ = endZ - startZ;
       const length = Math.hypot(deltaX, deltaZ) || 1;
-      const side = random() < 0.5 ? -1 : 1;
-      const off = road.hw + 6 + random() * 6;
+      const off = road.hw + 8 + random() * 3;
       const houseX = startX + (-deltaZ / length) * off * side;
       const houseZ = startZ + (deltaX / length) * off * side;
       const frontX = startX - houseX;
@@ -1767,10 +1660,10 @@ function buildMap() {
       ) {
         continue;
       }
-      if (waterDepth(houseX, houseZ) > 0) {
+      if (waterDepth(houseX, houseZ) > 0 || normalAtLocal(houseX, houseZ) < 0.98) {
         continue;
       }
-      const floors = random() < 0.3 ? 2 : 1;
+      const floors = random() < (road.kind === 'asphalt' ? 0.48 : 0.18) ? 2 : 1;
       add(
         house(
           boxes,
@@ -1893,53 +1786,24 @@ function buildMap() {
     }
     lots.push({ x: positionX, z: positionZ, w: 22, d: 22 });
   };
-  if (ACTIVE_MAP === 'kestrel') {
-    checkpoint(-250, -330, 0);
-    checkpoint(130, 385, 1);
-    checkpoint(690, -260, 0);
-    checkpoint(-640, -300, 0);
-    for (const [positionX, positionZ] of [
-      [-420, -300],
-      [420, 250],
-      [-360, 300],
-      [120, -520],
-      [-140, -700],
-      [380, 700],
-      [880, -60],
-      [-830, 140],
-    ]) {
-      guardTower(boxes, positionX, positionZ, Math.floor(random() * 4));
-      for (const origin of [
-        [5, 0, 1],
-        [-5, 0, 1],
-        [0, 5, 0],
-      ]) {
-        boxes.push(
-          ...structureBoxes(
-            'sandbags',
-            positionX + origin[0],
-            heightAt(positionX + origin[0], positionZ + origin[1]),
-            positionZ + origin[1],
-            origin[2],
-          ),
-        );
-      }
-      lots.push({ x: positionX, z: positionZ, w: 14, d: 14 });
-    }
-  } else {
-    for (const [positionX, positionZ, rotation] of [
-      [-600, -570, 0],
-      [550, 585, 0],
-      [-620, 250, 1],
-      [760, -380, 1],
-    ]) {
-      checkpoint(positionX, positionZ, rotation);
-    }
+  for (const [east, north, rotation] of [
+    [-546, -260, 0],
+    [321, -609, 1],
+    [485, 312, 0],
+    [650, 650, 1],
+    [-360, 898, 0],
+  ]) {
+    if (
+      free(east, north, 25, 25) &&
+      roadFree(east, north, 25, 25) &&
+      normalAtLocal(east, north) > 0.98
+    )
+      checkpoint(east, north, rotation);
   }
   for (const road of roads) {
     for (const bridge of road.bridges) {
       const [positionX, positionZ] = road.pts[Math.max(0, bridge.a - 4)];
-      if (free(positionX + 12, positionZ, 6, 6, 2)) {
+      if (free(positionX + 12, positionZ, 6, 6, 2) && roadFree(positionX + 12, positionZ, 10, 10)) {
         add(bunker(boxes, positionX + 12, positionZ, 0));
       }
     }
@@ -2047,7 +1911,7 @@ function buildMap() {
             : step === SURF.rock
               ? 0.08
               : 0;
-      if (random() > density * (ACTIVE_MAP === 'ironpass' ? 0.18 : 1)) {
+      if (random() > density * 0.49) {
         continue;
       }
       if (!free(jitterX, jitterZ, 1, 1, 1.5)) {
@@ -2110,7 +1974,7 @@ function buildMap() {
     );
     rocks.push({ x: positionX, z: positionZ });
   }
-  if (ACTIVE_MAP === 'ironpass') {
+  {
     for (const box of boxes) {
       if (!box.floor || box.bridge || box.stair) {
         continue;
@@ -2239,6 +2103,7 @@ function buildMap() {
   const doors = DOORS.filter((door) => !onRoad(door.box));
   return {
     doors,
+    flags: flagSites(free, roadFree, roadDist),
     boxes: kept,
     props,
     uses,

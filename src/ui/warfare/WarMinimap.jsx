@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { mapCanvas, toPx } from '../../game/warfare/mapImage.js';
+import { mapCanvas, toPx, MAP_PX } from '../../game/warfare/mapImage.js';
 import { TEAM_COLORS, SQUAD_COLORS } from '../../../shared/warfare/config.js';
-import { SECTORS } from '../../../shared/warfare/terrain.js';
+import { SECTORS, HALF } from '../../../shared/warfare/terrain.js';
 
 const mapSize = 208;
 const RANGE = 150;
@@ -36,7 +36,7 @@ export default function WarMinimap({ mil, size = mapSize, range = RANGE }) {
     context.save();
     context.translate(half, half);
     context.rotate(yaw);
-    const pixelsPerMeter = ppm / 0.5;
+    const pixelsPerMeter = (ppm * (2 * HALF)) / MAP_PX;
     context.scale(pixelsPerMeter, pixelsPerMeter);
     context.translate(-toPx(self.x), -toPx(self.z));
     context.imageSmoothingEnabled = true;

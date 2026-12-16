@@ -101,7 +101,7 @@ export class Engine {
     this.broken = new Set();
     this.solids = solidsOf(this.map, this.broken);
     this.worldGroup = buildWorld(this.scene, this.map.id);
-    this.effects = new Effects(this.scene, new.target === Engine);
+    this.effects = new Effects(this.scene, true);
     this.effects.ground = (positionX, positionZ) => groundAt(this.map, positionX, positionZ);
     this.comp = null;
     this.nades = new Map();
@@ -167,8 +167,8 @@ export class Engine {
     this.look = sanitizeLook(settings.look);
     // The figure in the menu is always built at full detail, whatever the last match used.
     setCharacterDetail(true);
-    this.lobby = new Lobby(this.loadout.primary, this.look, new.target === Engine);
-    this.selfBody = new CharacterRig(this.look, { tactical: new.target === Engine });
+    this.lobby = new Lobby(this.loadout.primary, this.look, true);
+    this.selfBody = new CharacterRig(this.look, { tactical: true });
     this.viewmodel.setLook(this.look);
     this.selfBody.torso.visible = false;
     this.selfBody.pelvis.children.forEach((competitive) => {
@@ -277,7 +277,7 @@ export class Engine {
     this.net.close();
     this.lobby.dispose();
     this.selfBody.dispose();
-    if (this.effects.tactical) this.clearNades();
+    this.clearNades();
     this.renderer.dispose();
   }
 
@@ -425,7 +425,7 @@ export class Engine {
     disposeWorld(this.scene, this.worldGroup);
     this.worldGroup = buildWorld(this.scene, map.id);
     this.applyGraphics();
-    if (this.effects.tactical) this.clearNades();
+    this.clearNades();
     this.effects.clear();
   }
 
@@ -1109,30 +1109,23 @@ export class Engine {
         );
         break;
       }
-      case 'smoke':
+      case 'smoke': {
         this.endNade(message.id);
-        if (this.effects.tactical) {
-          const start = performance.now();
-          const field = smokeField(message.p, this.solids);
-          const volume = smokeVolume(
-            this.scene,
-            new THREE.Vector3(...message.p),
-            field,
-            NADE.smokeMs / 1000,
-            this.settings.tacGfx,
-          );
-          this.smokes.push({ p: message.p, field, volume, start, until: start + NADE.smokeMs });
-        } else {
-          this.effects.smokeCloud(
-            new THREE.Vector3(message.p[0], message.p[1], message.p[2]),
-            NADE.smokeMs,
-          );
-          this.smokes.push({ p: message.p, until: performance.now() + NADE.smokeMs });
-        }
+        const start = performance.now();
+        const field = this.buildSmokeField(message.p);
+        const volume = smokeVolume(
+          this.scene,
+          new THREE.Vector3(...message.p),
+          field,
+          NADE.smokeMs / 1000,
+          this.gfx ? this.settings.milGfx : this.settings.tacGfx,
+        );
+        this.smokes.push({ p: message.p, field, volume, start, until: start + NADE.smokeMs });
         this.audio.smokePop(
           this.spatial({ x: message.p[0], y: message.p[1] + 0.3, z: message.p[2] }),
         );
         break;
+      }
       case 'round':
         this.clearNades();
         this.effects.clearGibs();
@@ -1916,8 +1909,8 @@ export class Engine {
   }
 
   updateNade(live, weapon, minimum, now) {
-    const PIN = this.effects.tactical ? 0.27 : 0.32;
-    const COCK = this.effects.tactical ? 0.108 : 0.22;
+    const PIN = 0.27;
+    const COCK = 0.108;
     const REL = 0.13;
     const END = 0.45;
     let snapshotState = this.nadeSt;
@@ -2045,7 +2038,14 @@ export class Engine {
         nade.mesh.rotation.z += deltaTime * spin * 0.53;
       }
     }
-    const now = performance.now();
+    this.updateSmoke(performance.now());
+  }
+
+  buildSmokeField(origin) {
+    return smokeField(origin, this.solids);
+  }
+
+  updateSmoke(now) {
     if (this.smokes.length) {
       this.smokes = this.smokes.filter((smoke) => {
         if (smoke.until <= now) {

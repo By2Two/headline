@@ -591,18 +591,20 @@ export function updateBot(room, bot, now, deltaTime, api) {
       wantYaw = Math.atan2(-deltaX, -deltaZ);
     }
     const moving = !!node;
-    if (!moving && !bot.idleYaw) {
+    if (!moving && (bot.idleYaw ?? null) === null) {
       bot.idleYaw = bot.yaw;
     }
     if (moving) {
-      bot.idleYaw = 0;
+      bot.idleYaw = null;
     }
     const baseYaw = moving ? wantYaw : bot.idleYaw;
     if (now >= (bot.scanNext || 0)) {
       const eye = eyeOf(bot);
       let best = null;
       let bestScore = -1;
-      for (const off of [-1.7, -1.1, -0.6, 0.6, 1.1, 1.7, moving ? 0 : Math.PI]) {
+      for (const off of moving
+        ? [0, -0.38, 0.38, -0.72, 0.72]
+        : [-1.7, -1.1, -0.6, 0, 0.6, 1.1, 1.7]) {
         const yaw = baseYaw + off;
         const direction = [-Math.sin(yaw), 0, -Math.cos(yaw)];
         const hit = raycastWorld(eye, direction, 30, room.solids);
@@ -613,6 +615,7 @@ export function updateBot(room, bot, now, deltaTime, api) {
         const score =
           Math.min(distance, 25) +
           Math.random() * 6 -
+          (moving ? Math.abs(off) * 7 : 0) -
           (Math.abs(wrap(yaw - (bot.scanYaw ?? 99))) < 0.4 ? 10 : 0);
         if (score > bestScore) {
           bestScore = score;
@@ -624,11 +627,9 @@ export function updateBot(room, bot, now, deltaTime, api) {
       bot.scanNext = bot.scanUntil + (moving ? 700 : 300) + Math.random() * 1100;
     }
     if ((bot.scanYaw ?? null) !== null && now < bot.scanUntil) {
-      wantYaw = bot.scanYaw;
-      if (moving) {
-        moveX *= 0.75;
-        moveZ *= 0.75;
-      }
+      wantYaw = moving
+        ? baseYaw + Math.max(-0.72, Math.min(0.72, wrap(bot.scanYaw - baseYaw)))
+        : bot.scanYaw;
     } else if (!moving) {
       wantYaw = bot.idleYaw;
     }

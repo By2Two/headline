@@ -535,8 +535,21 @@
   background: var(--mil-bg);
   white-space: pre;
 }
-.mhud .mprompt.up {
-  bottom: 190px;
+.wf-above {
+  position: absolute;
+  left: 50%;
+  bottom: 124px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.wf-above > .mprompt,
+.wf-above > .mveh {
+  position: static;
+  transform: none;
 }
 .mprogress {
   position: absolute;

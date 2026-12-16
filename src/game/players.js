@@ -25,7 +25,7 @@ export class RemotePlayer {
     this.id = id;
     this.scene = scene;
     this.root = new THREE.Group();
-    this.rig = new CharacterRig(undefined, { tactical: new.target === RemotePlayer });
+    this.rig = new CharacterRig(undefined, { tactical: true });
     this.rig.root.scale.setScalar(0.96);
     this.root.add(this.rig.root);
 

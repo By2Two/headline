@@ -56,10 +56,27 @@ const outer = (halfX, halfZ, height = 6) => [
   makeBox(halfX + 0.5, 0, 1, halfZ * 2, height),
 ];
 
+// Paired structures keep the two approaches to the small maps equally long.
+function paired(...pieces){
+  return pieces.flatMap(piece=>[piece,{...piece,
+    min:[-piece.max[0],piece.min[1],-piece.max[2]],
+    max:[-piece.min[0],piece.max[1],-piece.min[2]],
+  }]);
+}
+
+function arcade(east,north,width,base=0){
+  return [
+    makeBox(east-width/2+0.4,north,0.8,1.2,3.55,base),
+    makeBox(east+width/2-0.4,north,0.8,1.2,3.55,base),
+    makeBox(east,north,width,1.25,0.7,base+3.55,'roof'),
+    makeBox(east,north,width+0.3,1.5,0.18,base+4.25,'roof'),
+  ];
+}
+
 const ARENA = {
   id: 'arena',
   name: 'Arena',
-  desc: 'The classic: open middle, lanes on the sides.',
+  desc: 'A customs court with two arcades, loading terraces and a central pavilion.',
   hx: 30,
   hz: 30,
   theme: {
@@ -78,27 +95,23 @@ const ARENA = {
     makeBox(-6, 19, 1, 8, 4),
     makeBox(6, 19, 1, 8, 4),
     makeBox(0, 15, 13, 1, 4),
-    makeBox(-16, -11, 10, 1, 4),
-    makeBox(16, -11, 10, 1, 4),
-    makeBox(-16, 11, 10, 1, 4),
-    makeBox(16, 11, 10, 1, 4),
-    makeBox(0, 0, 5, 5, 4.5),
-    makeBox(0, -7, 2, 2, 1.0, 0, 'crate'),
-    makeBox(0, 7, 2, 2, 1.0, 0, 'crate'),
-    makeBox(-9, 0, 2, 2, 2.2, 0, 'crate'),
-    makeBox(9, 0, 2, 2, 2.2, 0, 'crate'),
-    makeBox(-25, -5, 3, 3, 1.0, 0, 'crate'),
-    makeBox(-25, -5, 1.6, 1.6, 1.0, 1.0, 'crate'),
-    makeBox(25, 5, 3, 3, 1.0, 0, 'crate'),
-    makeBox(25, 5, 1.6, 1.6, 1.0, 1.0, 'crate'),
-    makeBox(-25, 6, 2, 2, 1.0, 0, 'crate'),
-    makeBox(25, -6, 2, 2, 1.0, 0, 'crate'),
-    makeBox(-25, -20, 6, 6, 1.2),
-    makeBox(-21.5, -20, 1, 6, 0.8),
-    makeBox(-20.5, -20, 1, 6, 0.4),
-    makeBox(25, 20, 6, 6, 1.2),
-    makeBox(21.5, 20, 1, 6, 0.8),
-    makeBox(20.5, 20, 1, 6, 0.4),
+    ...paired(
+      makeBox(-15,-12,9,1,4.2),
+      makeBox(-19,-8,1,7,4.2),
+      makeBox(16,-11,7,1,2.8),
+      makeBox(12,-13,1,5,2.8),
+      makeBox(-8,2,2.6,4,2.5,0,'crate'),
+      makeBox(3,7,4,1.3,1.15,0,'crate'),
+      makeBox(-24,4,2.8,4.5,2.5,0,'crate'),
+      makeBox(24,19,8,8,1.2),
+      makeBox(19.5,19,1,8,0.9),
+      makeBox(18.5,19,1,8,0.6),
+      makeBox(17.5,19,1,8,0.3),
+      ...arcade(-14,6,8)
+    ),
+    makeBox(0,0,4.5,4.5,1.1),
+    makeBox(0,0,1.7,1.7,5),
+    makeBox(0,0,6,6,0.45,5,'roof'),
   ],
   spawn: {
     T: { x: [-5, 5], z: [16.5, 28.5], yaw: 0 },
@@ -220,7 +233,7 @@ const DUST_OPEN = [
 const DUST = {
   id: 'dust',
   name: 'Dunes',
-  desc: 'Dust II-style: Long A, Short/Catwalk, Mid doors, B tunnels and two bomb sites, with ramps and height changes.',
+  desc: 'Sunlit sandstone streets, a high walk to A and covered passages to B.',
   hx: 48,
   hz: 54,
   theme: {
@@ -257,6 +270,10 @@ const DUST = {
     makeFloor(-44, -34, 14, 26, 0.5),
     makeFloor(-42, -32, 5, 16, 0.5),
     ...ramp(-42, -32, -4, 5, '-z', 0.5, 2.0, 6),
+    ...arcade(-39,16.8,10,0.5),
+    ...arcade(-16,10,4,1.6),
+    makeBox(-43.1,24,1.6,3.2,1.18,0.5,'crate'),
+    makeBox(-34.1,17,1.65,2.2,1.15,0.5,'crate'),
     ...car(-38, 22, 'z', 0.5),
     makeBox(-35.5, 8, 2, 2, 1.2, 0.5, 'crate'),
     ...ramp(-14, -9, 18, 22, '-x', 0.5, 1.6, 5),
@@ -276,7 +293,14 @@ const DUST = {
     ...ramp(-20, -12, -12, -6, '-x', 0, 2.0, 8),
     makeFloor(-22, -20, -12, -6, 2.0),
     ...ramp(-30, -26, -36, -26, '+z', 0, 2.0, 8),
-    makeBox(0, -12, 7, 3, 4),
+    makeBox(-0.9,-12,5.2,3,4),
+    makeBox(2.6,-12,1.8,3,1.25),
+    ...arcade(0,-23,6),
+    makeBox(30.7,14,1.8,3.5,1.3,1.25,'crate'),
+    makeBox(-42.75,-15,2.3,6,1.05,2),
+    makeBox(-42.75,-15,2.5,6.2,0.2,5.3,'roof'),
+    makeBox(-43.4,-17.6,0.3,0.3,2.25,3.05),
+    makeBox(-43.4,-12.4,0.3,0.3,2.25,3.05),
     makeBox(8, 3, 5, 0.8, 1.3),
     makeBox(-7, 6, 2, 2, 1.1, 0, 'crate'),
     makeBox(10, -10, 2, 2, 1.4, 0, 'crate'),
@@ -382,7 +406,17 @@ const BAZAAR_OPEN = [
   makeRegion(28, 36, 20, 34),
   makeRegion(30, 36, 14, 20),
   makeRegion(16, 38, -14, 18),
-  makeRegion(-4, 4, -28, 38),
+  // A dogleg through the market and a covered cut from the apartments.
+  makeRegion(-4,4,26,38),
+  makeRegion(-11,5,18,28),
+  makeRegion(-11,0,8,21),
+  makeRegion(-8,8,-8,12),
+  makeRegion(-4,4,-28,-6),
+  makeRegion(-22,-10,10,15),
+  makeRegion(4,16,7,12),
+  makeRegion(-16,-4,-23,-18),
+  makeRegion(9,16,-24,-18),
+  makeRegion(4,10,-24,-20),
   makeRegion(4, 16, -2, 4),
   makeRegion(-18, -4, -6, 0),
   makeRegion(-26, -10, 40, 44),
@@ -402,7 +436,7 @@ const BAZAAR_PALACE_DOOR = doorwayX(32, 27, 8, 2, 2.0, 220);
 const BAZAAR = {
   id: 'bazaar',
   name: 'Bazaar',
-  desc: 'Mirage-style: raised A plaza with a palace balcony, B courtyard behind the apartments, and a gated mid.',
+  desc: 'A hillside souk with a shaded market, an apartment stair and a palace overlooking A.',
   hx: 44,
   hz: 48,
   theme: {
@@ -440,8 +474,29 @@ const BAZAAR = {
     makeBox(20, -27, 2, 2, 1.2, 0, 'crate'),
     // Mid.
     makeBox(2.4, 26, 2, 2, 1.1, 0, 'crate'),
-    makeBox(-2.6, 14, 1.8, 1.8, 1.3, 0, 'crate'),
-    ...car(-1.6, 3.5, 'z'),
+    makeBox(-1.4, 14, 1.8, 1.8, 1.3, 0, 'crate'),
+    ...car(-4.6, 5.4, 'z'),
+    ...arcade(-5,19,10),
+    ...arcade(0,-7,8),
+    makeBox(-7.8,24,2.7,2.4,1.3,0,'crate'),
+    makeBox(-9.8,12.5,1.4,3.5,1.2),
+    makeBox(4.8,7.2,1.4,6,3.6),
+    makeBox(0,2,2.6,2.6,1.05),
+    makeBox(0,2,0.9,0.9,3.4,1.05),
+    makeBox(0,2,4,4,0.28,4.45,'roof'),
+    makeFloor(-22,-20,10,15,1.5),
+    ...ramp(-20,-12,10,15,'+x',1.5,0,6),
+    makeBox(-16.5,12.5,12,5,0.3,4.6,'roof'),
+    ...ramp(8,16,7,12,'+x',0,1,4),
+    makeBox(12,9.5,8,5,0.32,4,'roof'),
+    makeBox(-11,-20.5,2,1.6,1.3,0,'crate'),
+    makeBox(11,-20,1.3,3,1.3),
+    ...arcade(33,5.5,9,1),
+    ...arcade(-31,-8,10),
+    makeBox(-37,-10,2,8,1.1),
+    makeBox(-37,-10,2.5,8,0.28,3.8,'roof'),
+    makeBox(-37,-13.5,0.3,0.3,2.7,1.1),
+    makeBox(-37,-6.5,0.3,0.3,2.7,1.1),
     ...BAZAAR_MID_GATE.boxes,
     makeBox(2.6, -20, 1.6, 1.6, 1.1, 0, 'crate'),
     makeBox(-11, -3, 2, 2, 1.2, 0, 'crate'),
@@ -469,7 +524,8 @@ const BAZAAR = {
   sites: { A: { x: [20, 32], z: [-8, 6] }, B: { x: [-34, -22], z: [-18, -6] } },
   lanes: [
     [22, 30],
-    [0, 20],
+    [-5, 16],
+    [-15,12],
     [-28, 36],
     [33, 37],
     [10, 1],
@@ -481,7 +537,7 @@ const BAZAAR = {
     ],
     B: [
       [-28, 36],
-      [-11, -3],
+      [-13, -3],
     ],
   },
   ctPeek: [
@@ -500,7 +556,14 @@ const BAZAAR = {
 const DEPOT_OPEN = [
   makeRegion(-8, 8, 40, 48),
   makeRegion(-6, 6, 30, 40),
-  makeRegion(-12, 12, 0, 30),
+  makeRegion(-12,12,0,30),
+  // Maintenance gallery behind the freight yard, and a west dispatch office.
+  makeRegion(12,32,21,27),
+  makeRegion(17,24,12,23),
+  makeRegion(-30,-12,26,32),
+  makeRegion(-30,-24,12,27),
+  makeRegion(-18,-5,-24,-20),
+  makeRegion(5,20,-25,-20),
   makeRegion(12, 16, 4, 12),
   makeRegion(16, 38, -16, 12),
   makeRegion(8, 40, 36, 42),
@@ -525,7 +588,7 @@ const DEPOT_SIDE_DOOR = doorwayZ(-10.5, -10, 4, 1.6, 0, 220);
 const DEPOT = {
   id: 'depot',
   name: 'Depot',
-  desc: 'Rail yard: container maze in the middle, A on the raised loading dock, B in the warehouse under a catwalk.',
+  desc: 'Freight terminal with a gantry yard, a maintenance gallery and a raised loading dock.',
   hx: 46,
   hz: 50,
   theme: {
@@ -540,12 +603,25 @@ const DEPOT = {
     ...outer(46, 50, 7),
     ...carve(46, 50, DEPOT_OPEN),
     // The yard: containers to fight around, and a parked truck.
-    makeBox(-6, 19, 3, 7, 2.6, 0, 'crate'),
-    makeBox(6, 9, 3, 7, 2.6, 0, 'crate'),
-    makeBox(2, 24, 7, 3, 2.6, 0, 'crate'),
-    makeBox(-7.5, 6, 2, 2, 1.2, 0, 'crate'),
-    makeBox(9, 22, 2, 2, 1.1, 0, 'crate'),
-    ...car(-2, 13, 'x'),
+    makeBox(-6.6,18.5,3,9,2.65,0,'crate'),
+    makeBox(5.7,10,3,9,2.65,0,'crate'),
+    makeBox(1,24,7.5,3,2.65,0,'crate'),
+    makeBox(-7.5,6,3,3,1.2,0,'crate'),
+    makeBox(9,17,4,1.8,1.15,0,'crate'),
+    ...car(-1.5,11,'x'),
+    makeBox(21.5,24,21,6,0.35,4.7,'roof'),
+    makeBox(15,26,2.5,1.8,1.45,0,'crate'),
+    makeBox(28,22.1,2.8,2.2,2.4,0,'crate'),
+    ...ramp(17,24,12,20,'-z',0,1.5,6),
+    makeBox(-21,29,18,6,0.35,4.1,'roof'),
+    makeBox(-18,30.7,4.5,2.3,1.1,0,'crate'),
+    makeBox(-26.6,19,2.5,5,2.6,0,'crate'),
+    makeBox(-10.5,-22,11,4,0.32,3.5,'roof'),
+    makeBox(12,-24,3.5,2,1.25,0,'crate'),
+    makeBox(9,-21,2,1.7,2,0,'crate'),
+    // Overhead gantry spanning the yard.
+    makeBox(0,16,24,1,0.85,5.1,'roof'),
+    ...[-11.4,11.4].map(east=>makeBox(east,16,0.75,1,5.1)),
     // A: the loading dock, reached by the yard steps or the long ramp from the east street.
     ...ramp(12, 16, 4, 12, '+x', 0, 1.5, 6),
     makeFloor(16, 38, -16, 12, 1.5),
@@ -589,6 +665,8 @@ const DEPOT = {
   lanes: [
     [0, 16],
     [36, 26],
+    [20,24],
+    [-22,28],
     [-34, 26],
     [-22, 12],
     [0, -18],
@@ -617,7 +695,7 @@ const DEPOT = {
 const WAREHOUSE = {
   id: 'warehouse',
   name: 'Warehouse',
-  desc: 'Indoors and dark. Shelves, crates and catwalks.',
+  desc: 'A skylit distribution hall with staggered freight aisles and raised loading bays.',
   hx: 26,
   hz: 22,
   theme: {
@@ -630,28 +708,23 @@ const WAREHOUSE = {
   },
   boxes: [
     ...outer(26, 22, 7),
-    makeBox(17, 0, 1, 8, 3),
-    makeBox(-17, 0, 1, 8, 3),
-    makeBox(-7, 8, 10, 1, 3.5),
-    makeBox(7, 8, 10, 1, 3.5),
-    makeBox(-7, -8, 10, 1, 3.5),
-    makeBox(7, -8, 10, 1, 3.5),
-    makeBox(0, 0, 3, 3, 1.2, 0, 'crate'),
-    makeBox(0, 0, 1.6, 1.6, 1.1, 1.2, 'crate'),
-    makeBox(-8, 2, 2, 2, 2.2, 0, 'crate'),
-    makeBox(8, -2, 2, 2, 2.2, 0, 'crate'),
-    makeBox(-4, -3, 2, 2, 1.0, 0, 'crate'),
-    makeBox(4, 3, 2, 2, 1.0, 0, 'crate'),
-    makeBox(-14, 15, 2, 2, 1.0, 0, 'crate'),
-    makeBox(14, -15, 2, 2, 1.0, 0, 'crate'),
-    makeBox(0, 16, 4, 2, 1.2, 0, 'crate'),
-    makeBox(0, -16, 4, 2, 1.2, 0, 'crate'),
-    makeBox(-18, 17, 6, 6, 1.2),
-    makeBox(-14.5, 17, 1, 6, 0.8),
-    makeBox(-13.5, 17, 1, 6, 0.4),
-    makeBox(18, -17, 6, 6, 1.2),
-    makeBox(14.5, -17, 1, 6, 0.8),
-    makeBox(13.5, -17, 1, 6, 0.4),
+    ...paired(
+      makeBox(17,0,1,10,4.5),
+      makeBox(13,-5,7,1,4.5),
+      makeBox(9,7,9,2.8,3.1,0,'crate'),
+      makeBox(-5,12,8,3,2.7,0,'crate'),
+      makeBox(0,17.5,2.8,2.5,1.2,0,'crate'),
+      makeBox(19,14,2.6,7,2.65,0,'crate'),
+      makeBox(10,-1,2.8,3.4,1.25,0,'crate'),
+      makeBox(4,-4,3,3,2.4,0,'crate'),
+      makeFloor(-24,-12,14,20,1.5),
+      ...ramp(-12,-6,14,20,'-x',0,1.5,6),
+      makeBox(-18,14.25,7,0.5,1.05,1.5),
+      makeBox(0,8,52,0.6,0.7,6.2,'roof'),
+      makeBox(0,15,52,12,0.25,7,'roof')
+    ),
+    makeBox(0,0,7,2,1.25,0,'crate'),
+    makeBox(0,0,0.9,16,0.65,6.2,'roof'),
   ],
   spawn: {
     T: { x: [19, 24], z: [-6, 6], yaw: Math.PI / 2 },
@@ -662,7 +735,7 @@ const WAREHOUSE = {
 const STREETS = {
   id: 'streets',
   name: 'Streets',
-  desc: 'Two long streets, buildings in the middle and alleys.',
+  desc: 'A tram district with a covered arcade and offset streets around two city blocks.',
   hx: 22,
   hz: 36,
   theme: {
@@ -675,23 +748,22 @@ const STREETS = {
   },
   boxes: [
     ...outer(22, 36),
-    makeBox(0, -20, 10, 10, 6),
-    makeBox(0, 0, 10, 14, 6),
-    makeBox(0, 20, 10, 10, 6),
-    makeBox(-19, -10, 6, 12, 6),
-    makeBox(19, 10, 6, 12, 6),
-    makeBox(-19, 18, 6, 8, 5),
-    makeBox(19, -18, 6, 8, 5),
-    ...car(-12, -4, 'z'),
-    ...car(12, 6, 'z'),
-    ...car(-13, 14, 'z'),
-    ...car(13, -14, 'z'),
-    ...car(-10, 25, 'x'),
-    ...car(10, -25, 'x'),
-    makeBox(-10, 30, 4, 1, 2.5),
-    makeBox(10, 30, 4, 1, 2.5),
-    makeBox(-10, -30, 4, 1, 2.5),
-    makeBox(10, -30, 4, 1, 2.5),
+    ...paired(
+      makeBox(-3,-21,12,9,7.5),
+      makeBox(4,-18,3,3,4.6),
+      makeBox(-19,-9,6,14,8.5),
+      makeBox(18,-22,8,8,6.5),
+      makeBox(-11,-29,5,1,2.5),
+      makeBox(-8,0,5,13,6),
+      makeBox(-3,-6,5,1,4),
+      makeBox(-3,-4,1.7,2.2,1.25,0,'crate'),
+      makeBox(0,-12,2.5,2.5,1.05),
+      ...car(-12.7,-17,'z'),
+      ...car(10,-12,'z'),
+      ...car(14,3,'z'),
+      ...arcade(0,7,10)
+    ),
+    makeBox(0,0,11,4,0.42,4.6,'roof'),
   ],
   spawn: {
     T: { x: [-8, 8], z: [31, 35], yaw: 0 },
@@ -699,21 +771,18 @@ const STREETS = {
   },
 };
 
-const pillarBoxes = [];
-for (const positionX of [-12, -6, 0, 6, 12]) {
-  for (const positionZ of [-12, -6, 0, 6, 12]) {
-    if (Math.abs(positionX) === 12 && Math.abs(positionZ) === 12) {
-      continue;
-    }
-    if (positionX === 0 && positionZ === 0) {
-      pillarBoxes.push(makeBox(0, 0, 4, 4, 4.5));
-    } else if (((positionX + positionZ) / 6) % 2 === 0) {
-      pillarBoxes.push(makeBox(positionX, positionZ, 2, 2, 4));
-    } else {
-      pillarBoxes.push(makeBox(positionX, positionZ, 2, 2, 1.1, 0, 'crate'));
-    }
-  }
-}
+const pillarBoxes = paired(
+  ...arcade(-7,7,10),
+  ...arcade(6,13,7),
+  makeBox(-13,0,2.5,2.5,5),
+  makeBox(-5,-4,2.5,2.5,4.2),
+  makeBox(0,8,3,2,1.15,0,'crate'),
+  makeBox(15,-7,4,2.6,1.2,0,'crate'),
+  makeBox(12,-13,6,1.2,2.8),
+  makeBox(-9,14,4,2.5,2.2,0,'crate'),
+  makeBox(9,1,1.5,5,1.05),
+);
+pillarBoxes.push(makeBox(0,0,4,4,1.1),makeBox(0,0,2,2,4.5,1.1),makeBox(0,0,4,4,0.35,5.6,'roof'));
 const PILLARS = {
   id: 'pillars',
   name: 'Pillars',

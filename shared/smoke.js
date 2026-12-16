@@ -5,7 +5,17 @@ const middle = (GRID - 1) / 2;
 const plane = GRID * GRID;
 const offset = (col, row, layer) => col + GRID * row + plane * layer;
 
-export function smokeField(origin, solids) {
+export function terrainSmokeField(origin, world, heightAt) {
+  const [positionX, , positionZ] = origin;
+  const boxes = world.grid.query(positionX - 5, positionZ - 5, positionX + 5, positionZ + 5);
+  return smokeField(
+    origin,
+    boxes.filter((box) => !box.soft && box.mat !== 'edge'),
+    heightAt,
+  );
+}
+
+export function smokeField(origin, solids, heightAt = null) {
   const field = new Uint8Array(plane * GRID);
   const blocked = new Uint8Array(field.length);
   const center = [origin[0], origin[1] + 1.2, origin[2]];
@@ -21,6 +31,20 @@ export function smokeField(origin, solids) {
     for (let layer = low[2]; layer <= high[2]; layer++) {
       for (let row = low[1]; row <= high[1]; row++) {
         blocked.fill(1, offset(low[0], row, layer), offset(high[0], row, layer) + 1);
+      }
+    }
+  }
+  if (heightAt) {
+    for (let layer = 0; layer < GRID; layer++) {
+      for (let col = 0; col < GRID; col++) {
+        const floor = heightAt(
+          center[0] + (col - middle) * CELL,
+          center[2] + (layer - middle) * CELL,
+        );
+        const limit = Math.min(GRID, indexOf(floor, 1));
+        for (let row = 0; row < limit; row++) {
+          blocked[offset(col, row, layer)] = 1;
+        }
       }
     }
   }
@@ -51,7 +75,7 @@ export function smokeField(origin, solids) {
   for (let head = 0; head < count; head++) {
     const index = queue[head];
     const height = ((Math.floor(index / GRID) % GRID) - middle) * CELL;
-    if (center[1] + height < 0) {
+    if (!heightAt && center[1] + height < 0) {
       continue;
     }
     const radius = Math.hypot(
@@ -80,11 +104,11 @@ export function smokePhase(age, duration) {
   return 1 - (1 - growth) ** 3 - Math.max(0, 1 - (duration - age) / 2.6) * 0.82;
 }
 
-export function smokeBlocks(smokes, from, to) {
+export function smokeBlocks(smokes, from, to, now = performance.now()) {
   if (!smokes.length) {
     return false;
   }
-  const now = performance.now();
+
   const delta = to.map((value, axis) => value - from[axis]);
   const length = Math.hypot(...delta);
   for (const smoke of smokes) {

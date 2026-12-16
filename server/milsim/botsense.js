@@ -1,3 +1,4 @@
+import { smokeBlocks } from '../../shared/smoke.js';
 import { MW } from '../../shared/milsim/weapons.js';
 import { seatExposed, VEHICLES } from '../../shared/milsim/config.js';
 import { SURF, surfaceAt } from '../../shared/milsim/terrain.js';
@@ -147,6 +148,8 @@ export function initSense(bot) {
 }
 
 export function perceive(room, bot, now, deltaTime, eye = eyeOf(bot), yaw = bot.yaw, wide = false) {
+  const canSee = (point) =>
+    clearLineMil(room.mil.world, eye, point) && !smokeBlocks(room.mil.smokes, eye, point, now);
   const sense = initSense(bot);
   const skill = senseOf(bot);
   const weapon = MW[bot.weapon];
@@ -179,14 +182,12 @@ export function perceive(room, bot, now, deltaTime, eye = eyeOf(bot), yaw = bot.
         other.pos[1] + (other.prone || other.downed ? 0.25 : other.crouch ? 0.8 : 1.15),
         other.pos[2],
       ];
-      if (
-        clearLineMil(room.mil.world, eye, chest) ||
-        clearLineMil(room.mil.world, eye, [
-          other.pos[0],
-          other.pos[1] + (other.prone ? 0.35 : other.crouch ? 1.15 : 1.6),
-          other.pos[2],
-        ])
-      ) {
+      const head = [
+        other.pos[0],
+        other.pos[1] + (other.prone ? 0.35 : other.crouch ? 1.15 : 1.6),
+        other.pos[2],
+      ];
+      if (canSee(chest) || canSee(head)) {
         visible = true;
       }
     }
@@ -231,10 +232,7 @@ export function perceive(room, bot, now, deltaTime, eye = eyeOf(bot), yaw = bot.
     const angle = Math.abs(wrap(Math.atan2(-deltaX, -deltaZ) - yaw));
     const isAbove = vehicle.y - eye[1] > 15;
     const fovScale = wide ? 1 : angle < 1.05 ? 1 : angle < 1.75 ? 0.4 : isAbove ? 0.15 : 0;
-    if (
-      fovScale > 0 &&
-      clearLineMil(room.mil.world, eye, [vehicle.x, vehicle.y + definition.hgt * 0.5, vehicle.z])
-    ) {
+    if (fovScale > 0 && canSee([vehicle.x, vehicle.y + definition.hgt * 0.5, vehicle.z])) {
       const base = distance < 150 ? 6 : distance < 400 ? 2.5 : 1;
       vehicleMemory.conf = Math.min(
         1.6,

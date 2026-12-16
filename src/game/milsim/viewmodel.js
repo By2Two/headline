@@ -10,7 +10,7 @@ const SCOPE_EYE_M = 0.11;
 
 export class MilsimViewmodel extends Viewmodel {
   constructor() {
-    super();
+    super(true);
     this.mouseSway = true;
     for (let index = WEAPONS.length; index < MW.length; index++) {
       const builder = MIL_BUILDERS[MW[index].id];
@@ -21,6 +21,7 @@ export class MilsimViewmodel extends Viewmodel {
             muzzle: new THREE.Vector3(0, 0, -0.3),
             base: new THREE.Vector3(0.2, -0.2, -0.34),
           };
+      gun.group.traverse(this.finish);
       gun.group.visible = false;
       this.guns[index] = gun;
       this.root.add(gun.group);

@@ -1,3 +1,4 @@
+import { terrainSmokeField } from '../../../shared/smoke.js';
 import { canCapture } from '../../../shared/milsim/maps.js';
 import * as THREE from 'three';
 import { Engine } from '../engine.js';
@@ -5147,11 +5148,11 @@ export class MilsimEngine extends Engine {
 
   spawnNade(message) {
     const weapon = MW[message.w];
-    const mesh = (BUILDERS[weapon?.id] || BUILDERS.he)(false).group;
+    const mesh = (BUILDERS[weapon?.id] || BUILDERS.he)(false, false, true).group;
     mesh.scale.setScalar(1.3);
     this.scene.add(mesh);
     this.nades.set(message.id, {
-      n: nadeStartMil(message.o, message.d, !!message.lob),
+      n: nadeStartMil(message.o, message.d, !!message.lob, this.world),
       mesh,
       acc: 0,
     });
@@ -5159,6 +5160,12 @@ export class MilsimEngine extends Engine {
       this.remotes.get(message.i)?.shot(true);
       this.audio.throwNade(this.spatial(message.o));
     }
+  }
+
+  buildSmokeField(origin) {
+    return this.world
+      ? terrainSmokeField(origin, this.world, heightAt)
+      : super.buildSmokeField(origin);
   }
 
   updateNades(deltaTime) {
@@ -5172,14 +5179,13 @@ export class MilsimEngine extends Engine {
       }
       nade.mesh.position.set(nade.n.x, nade.n.y, nade.n.z);
       if (!nade.n.rest) {
-        nade.mesh.rotation.x += deltaTime * 12;
-        nade.mesh.rotation.z += deltaTime * 7;
+        const spin = Math.min(13, Math.hypot(nade.n.vx, nade.n.vy, nade.n.vz) * 1.7);
+        nade.mesh.rotation.x += deltaTime * spin;
+        nade.mesh.rotation.z += deltaTime * spin * 0.53;
       }
     }
     const now = performance.now();
-    if (this.smokes.length) {
-      this.smokes = this.smokes.filter((smokeFactor) => smokeFactor.until > now);
-    }
+    this.updateSmoke(now);
     if (this.shells) {
       const cam = this.camera.position;
       this.shells = this.shells.filter((shell) => {

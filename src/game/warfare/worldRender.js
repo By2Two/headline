@@ -1,3 +1,4 @@
+import { seaGeometry, airstrip } from '../islandScenery.js';
 import * as THREE from 'three';
 import {
   ACTIVE_MAP,
@@ -624,6 +625,17 @@ function buildTerrain(group, lod, quality) {
   const { H: heights } = TERRAIN;
   for (let chunkRow = 0; chunkRow < chunks; chunkRow++) {
     for (let chunkColumn = 0; chunkColumn < chunks; chunkColumn++) {
+      // Skip offshore chunks that remain below the deep-water plane.
+      let offshore = true;
+      for (let row = 0; row <= CHUNK_CELLS && offshore; row += 4) {
+        for (let col = 0; col <= CHUNK_CELLS; col += 4) {
+          if (heights[(chunkRow * CHUNK_CELLS + row) * N + chunkColumn * CHUNK_CELLS + col] > 6) {
+            offshore = false;
+            break;
+          }
+        }
+      }
+      if (offshore) continue;
       const meshes = TERRAIN_LOD.steps.map((step, levelIndex) => {
         const mesh = new THREE.Mesh(
           terrainChunkGeo(chunkColumn, chunkRow, CHUNK_CELLS, step),
@@ -858,23 +870,28 @@ function buildRoads(group) {
 function buildWater(group) {
   const material = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    // The ribbon is wound facing down, so without this the river is culled from above.
     side: THREE.DoubleSide,
     roughness: 0.1,
     metalness: 0.3,
     transparent: true,
     opacity: 1,
   });
-  // Flowing water: deep in the channel, pale and see-through in the shallows, a foam line where
-  // it meets the bank and moving glints on top. Without this the river read as a concrete ditch.
+  // World-space waves and depth-based foam around the shore.
   const waterTime = { value: 0 };
   material.defines = { USE_UV: '' };
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uWaterTime = waterTime;
+    shader.vertexShader =
+      'varying vec2 vWaterXZ;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\n vWaterXZ=position.xz;',
+      );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
+        varying vec2 vWaterXZ;
         uniform float uWaterTime;
         float waterHash(vec2 point) {
           return fract(sin(dot(point, vec2(127.1, 311.7))) * 43758.5453);
@@ -895,7 +912,7 @@ function buildWater(group) {
         '#include <color_fragment>',
         `#include <color_fragment>
         float waterEdge = abs(vUv.x * 2.0 - 1.0);
-        vec2 waterFlow = vec2(vUv.x * 9.0, vUv.y * 6.0 - uWaterTime * 0.35);
+        vec2 waterFlow = vec2(vWaterXZ.x * 0.27 + uWaterTime * 0.12, vWaterXZ.y * 0.31 - uWaterTime * 0.35);
         waterRipple =
           waterNoise(waterFlow * 2.0) * 0.6 +
           waterNoise(waterFlow * 5.0 + vec2(3.1, uWaterTime * 0.2)) * 0.4;
@@ -913,18 +930,7 @@ function buildWater(group) {
         totalEmissiveRadiance += vec3(0.5, 0.6, 0.62) * pow(waterRipple, 7.0) * 0.5;`,
       );
   };
-  const river = TERRAIN.river;
-  const waterLevels = TERRAIN.wl;
-  const levelAt = (at) => {
-    const index = Math.min(waterLevels.length - 2, Math.floor(at));
-    return waterLevels[index] + (waterLevels[index + 1] - waterLevels[index]) * (at - index);
-  };
-  const geometry = ribbon(
-    river,
-    RIVER_HALF_W + 4,
-    (positionX, positionZ, pointIndex, at) => levelAt(at) + 0.02,
-    20,
-  );
+  const geometry = seaGeometry(HALF, heightAt);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.receiveShadow = true;
   mesh.onBeforeRender = () => {
@@ -1865,6 +1871,7 @@ export function buildMilWorld(scene) {
   const lod = new WorldLod();
   buildTerrain(group, lod, WORLD_Q);
   buildRoads(group);
+  airstrip(group);
   const waterMat = buildWater(group);
   buildTrees(group, lod, WORLD_Q);
 
@@ -1970,8 +1977,7 @@ export function buildMilWorld(scene) {
   const sectorFlags = new Map();
   for (const size of SECTORS) {
     const face = buildFlag(0xdddddd);
-    const flagX = size.x + (size.id === 'C' ? 10 : 0);
-    const flagZ = size.z + (size.id === 'C' ? 6 : 0);
+    const { x: flagX, z: flagZ } = MAPDATA.flags[size.id] ?? size;
     face.position.set(flagX, heightAt(flagX, flagZ), flagZ);
     group.add(face);
     const label = new THREE.Sprite(

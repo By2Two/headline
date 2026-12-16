@@ -122,12 +122,16 @@ export const NADE_MIL = {
   smokeRadius: 6,
 };
 
-export function nadeStartMil(origin, direction, lob = false) {
+export function nadeStartMil(origin, direction, lob = false, world = null) {
+  const start = [origin[0], origin[1] - 0.1, origin[2]];
+  const hit =
+    world && rayWorld(world, start, direction, 0.4 + NADE_MIL.radius, { skip: (box) => box.soft });
+  const reach = hit ? Math.max(0, hit.t - NADE_MIL.radius - 0.001) : 0.4;
   const speed = lob ? NADE_MIL.lobSpeed : NADE_MIL.throwSpeed;
   return {
-    x: origin[0] + direction[0] * 0.4,
-    y: origin[1] + direction[1] * 0.4 - 0.1,
-    z: origin[2] + direction[2] * 0.4,
+    x: origin[0] + direction[0] * reach,
+    y: origin[1] + direction[1] * reach - 0.1,
+    z: origin[2] + direction[2] * reach,
     vx: direction[0] * speed,
     vy: direction[1] * speed + 2.0,
     vz: direction[2] * speed,
