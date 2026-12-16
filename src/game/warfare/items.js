@@ -1,5 +1,16 @@
 import * as THREE from 'three';
-import { box, cyl, mat, SKIN, SLEEVE, DARK, BLACK, METAL, GREEN, WOOD, BUILDERS } from '../guns.js';
+import {
+  box,
+  cyl,
+  mat,
+  SKIN,
+  SLEEVE,
+  DARK,
+  BLACK,
+  METAL,
+  BUILDERS,
+  buildLauncher,
+} from '../guns.js';
 
 const OLIVE = mat(0x4b5532, 0.8, 0.1);
 const WHITE = mat(0xeae6dc, 0.95, 0);
@@ -17,26 +28,7 @@ function hands(group, withLeft, leftZ = -0.3, leftY = -0.045) {
 }
 
 function buildRpg(height = true) {
-  const group = new THREE.Group();
-  group.add(cyl(0.032, 0.95, OLIVE, 0, 0.03, -0.12));
-  group.add(cyl(0.045, 0.12, WOOD, 0, 0.03, -0.05));
-  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.22, 12), DARK);
-  cone.rotation.x = -Math.PI / 2;
-  cone.position.set(0, 0.03, -0.78);
-  group.add(cone);
-  group.add(cyl(0.05, 0.12, GREEN, 0, 0.03, -0.62));
-  group.add(box(0.03, 0.12, 0.05, BLACK, 0, -0.05, 0.02, 0.2));
-  group.add(box(0.03, 0.1, 0.04, BLACK, 0, -0.05, -0.2, 0.1));
-  group.add(box(0.02, 0.05, 0.05, DARK, -0.035, 0.08, -0.1));
-  if (height) {
-    hands(group, true, -0.2);
-  }
-  return {
-    group: group,
-    muzzle: new THREE.Vector3(0, 0.03, -0.9),
-    base: new THREE.Vector3(0.18, -0.16, -0.36),
-    support: -0.2,
-  };
+  return buildLauncher(height ? hands : null);
 }
 
 function buildBandage(height = true) {
@@ -218,88 +210,4 @@ export function buildPaperMap() {
   return group;
 }
 
-export function attachGear(gun, attack, muzzle, { pistol = false } = {}) {
-  if (gun.userData.attachGroup) {
-    gun.remove(gun.userData.attachGroup);
-  }
-  const group = new THREE.Group();
-  group.userData.optic = true;
-  let tip = muzzle.clone();
-  if (attack?.muzzle === 'suppressor') {
-    const length = pistol ? 0.13 : 0.2;
-    const suppressor = cyl(
-      pistol ? 0.017 : 0.022,
-      length,
-      BLACK,
-      0,
-      muzzle.y,
-      muzzle.z - length / 2 + 0.01,
-    );
-    group.add(suppressor);
-    tip = new THREE.Vector3(0, muzzle.y, muzzle.z - length + 0.01);
-  }
-  if (attack?.muzzle === 'comp') {
-    const length = 0.07;
-    group.add(cyl(pistol ? 0.016 : 0.02, length, METAL, 0, muzzle.y, muzzle.z - length / 2 + 0.01));
-    group.add(box(0.026, 0.006, 0.03, BLACK, 0, muzzle.y + 0.018, muzzle.z - 0.03));
-    tip = new THREE.Vector3(0, muzzle.y, muzzle.z - length + 0.01);
-  }
-  if (attack?.muzzle === 'brake') {
-    const length = 0.06;
-    group.add(cyl(pistol ? 0.016 : 0.02, length, DARK, 0, muzzle.y, muzzle.z - length / 2 + 0.01));
-    for (const side of [-1, 1]) {
-      group.add(box(0.008, 0.026, 0.03, BLACK, side * 0.02, muzzle.y, muzzle.z - 0.03));
-    }
-    tip = new THREE.Vector3(0, muzzle.y, muzzle.z - length + 0.01);
-  }
-  if (attack?.rail === 'laser') {
-    const positionZ = pistol ? -0.12 : muzzle.z * 0.55;
-    group.add(box(0.02, 0.024, 0.06, DARK, 0.03, -0.03, positionZ));
-    group.add(
-      box(
-        0.008,
-        0.008,
-        0.006,
-        new THREE.MeshBasicMaterial({ color: 0xff2a2a }),
-        0.03,
-        -0.03,
-        positionZ - 0.033,
-      ),
-    );
-  }
-  if (attack?.grip === 'angled') {
-    group.add(box(0.03, 0.05, 0.075, BLACK, 0, -0.055, muzzle.z * 0.45, -0.5));
-  }
-  if (attack?.mag === 'ext') {
-    group.add(box(0.03, 0.07, 0.045, BLACK, 0, -0.12, -0.02));
-  }
-  if (attack?.rail === 'light') {
-    const positionZ = pistol ? -0.12 : muzzle.z * 0.55;
-    const laser = cyl(0.016, 0.09, METAL, 0, pistol ? -0.035 : -0.035, positionZ);
-    group.add(laser);
-    const lens = new THREE.Mesh(
-      new THREE.CircleGeometry(0.014, 12),
-      new THREE.MeshBasicMaterial({ color: 0xfff6d0 }),
-    );
-    lens.position.set(0, -0.035, positionZ - 0.046);
-    lens.rotation.y = Math.PI;
-    group.add(lens);
-  }
-  if (attack?.grip === 'grip') {
-    group.add(box(0.03, 0.09, 0.035, BLACK, 0, -0.075, muzzle.z * 0.45));
-  }
-  if (attack?.grip === 'bipod') {
-    for (const side of [-1, 1]) {
-      group.add(box(0.01, 0.15, 0.012, DARK, side * 0.025, -0.08, muzzle.z * 0.7, 0.35));
-    }
-  }
-  group.traverse((object) => {
-    object.userData.optic = true;
-    if (object.isMesh) {
-      object.castShadow = true;
-    }
-  });
-  gun.add(group);
-  gun.userData.attachGroup = group;
-  return tip;
-}
+export { attachGear } from '../weaponAccessories.js';

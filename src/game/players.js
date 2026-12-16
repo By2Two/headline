@@ -397,7 +397,7 @@ export class RemotePlayer {
     }
   }
 
-  update(state, deltaTime) {
+  update(state, deltaTime, weapons = WEAPONS, builders) {
     if (state.s !== this.spawnSeen) {
       if ((this.spawnSeen ?? null) !== null && this.rig.dead) {
         this.rig.revive();
@@ -486,12 +486,12 @@ export class RemotePlayer {
     if (!state.a && !this.rig.dead) {
       this.die(NaN, NaN, false);
     }
-    const weapon = WEAPONS[state.w];
+    const weapon = weapons[state.w];
     const defusing = alive && !!state.pl && state.tm === 1;
     if (defusing) {
       this.rig.setWeapon('defkit');
     } else if (weapon) {
-      this.rig.setWeapon(weapon.id);
+      this.rig.setWeapon(weapon.id, builders?.[weapon.id], weapon);
     }
     this.busyTick = false;
     if (alive && state.pl) {

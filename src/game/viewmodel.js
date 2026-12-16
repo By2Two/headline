@@ -181,7 +181,16 @@ export class Viewmodel {
       this.resetReload(this.reloadGun);
       this.reloadGun = null;
     }
-    if (this.tactical && this.cur !== index) {
+    if (this.cur !== index) {
+      const previous = this.guns[this.cur];
+      for (const part of [...(previous.slides ?? []), ...(previous.pistols ?? [])])
+        part.position.z = 0;
+      if (previous.pump) previous.pump.position.z = 0;
+      this.shellDue = false;
+      this.pumpT = null;
+      this.flashT = 0;
+      this.flash.visible = false;
+      this.altSide = false;
       this.shotAge = Infinity;
       this.stabT = this.swingT = 0;
     }
@@ -294,12 +303,23 @@ export class Viewmodel {
     const seg = (start, end) => segment(progress, start, end);
     const pulse = (start, end) => pulseOf(progress, start, end);
     // Lift the gun and pitch the muzzle up so the magazine well faces the camera.
-    const tilt = seg(0, 0.15) * (1 - seg(0.85, 1));
+    const tilt = seg(0, 0.18) - seg(0.81, 1);
+    const exchange = pulse(0.22, 0.81);
+    const compact = !!gun.slides;
+    const heavy = gun.shells || gun.launcher || gun.boltHandle;
+
     const root = this.root;
-    root.position.y += tilt * 0.04;
-    root.position.z += tilt * 0.04;
-    root.rotation.x += tilt * (gun.shells ? 0.3 : 0.38);
-    root.rotation.z += tilt * 0.22;
+    root.position.x -= tilt * (compact ? 0.06 : 0.036);
+    root.position.y += tilt * 0.039 - exchange * 0.017;
+    root.position.z += tilt * (heavy ? -0.018 : 0.032) - 0.024 * exchange;
+    root.rotation.x += tilt * (compact ? 0.31 : 0.215) - 0.06 * exchange;
+    root.rotation.z += tilt * (gun.shells ? -0.53 : compact ? 0.39 : 0.31) + 0.08 * exchange;
+    root.rotation.y -= tilt * (compact ? 0.19 : 0.24) - 0.08 * pulse(0.72, 0.95);
+    if (gun.launcher) {
+      root.rotation.x += 0.38 * exchange;
+      root.position.y -= 0.17 * exchange;
+      return;
+    }
 
     if (gun.shells) {
       let dip = 0;
@@ -313,6 +333,11 @@ export class Viewmodel {
         gun.pump.position.z = Math.max(dip * 0.025, rack * 0.11);
       }
       root.rotation.z += rack * 0.08;
+      if (gun.reloadHand) {
+        const reach = seg(0.06, 0.18) - seg(0.74, 0.84);
+        gun.reloadHand.position.set(-0.043 * reach, -0.05 * reach + 0.034 * dip, 0.19 * reach);
+        gun.reloadHand.rotation.z = -0.28 * reach + 0.13 * dip;
+      }
       return;
     }
 
@@ -328,7 +353,7 @@ export class Viewmodel {
     root.position.y -= bump * 0.012;
     root.rotation.x += bump * 0.03;
 
-    const { out, direction, rack } = animateMagParts(gun, progress);
+    const { out, direction, rack, lateral, lean } = animateMagParts(gun, progress);
     // Weapons with an unusual layout add their own motion on top of the standard reload.
     gun.reloadPose?.(root, seg, pulse);
 
@@ -349,6 +374,8 @@ export class Viewmodel {
           .add(bottom)
           .addScaledVector(direction, out);
       }
+      hand.position.x += lateral - 0.034 * pulse(0.08, 0.22);
+      hand.rotation.z = lean - 0.13 * pulse(0.8, 0.96);
     }
     this.rack = rack;
   }
@@ -356,6 +383,7 @@ export class Viewmodel {
   resetReload(gun) {
     resetMagParts(gun);
     if (gun.reloadHand) {
+      gun.reloadHand.rotation.z = 0;
       if (gun.handTo) {
         gun.reloadHand.position.set(0, 0, 0);
       } else {
@@ -365,6 +393,7 @@ export class Viewmodel {
     if (gun.pump) {
       gun.pump.position.z = 0;
     }
+    for (const slide of gun.slides ?? []) slide.position.z = 0;
     this.reloadSpin = 0;
     this.rack = 0;
   }
@@ -407,10 +436,12 @@ export class Viewmodel {
     const bobX = Math.sin(this.bobT) * 0.008 * bobAmt;
     const bobY = Math.abs(Math.cos(this.bobT)) * 0.01 * bobAmt;
 
-    if (this.mouseSway) {
-      const blend = Math.min(1, deltaTime * 10);
-      this.swayX += (Math.max(-0.03, Math.min(0.03, -pose.lookDX * 0.0006)) - this.swayX) * blend;
-      this.swayY += (Math.max(-0.03, Math.min(0.03, pose.lookDY * 0.0006)) - this.swayY) * blend;
+    if (this.mouseSway || this.tactical) {
+      const blend = 1 - Math.exp(-deltaTime * 13);
+      this.swayX +=
+        (Math.max(-0.03, Math.min(0.03, -(pose.lookDX || 0) * 0.00052)) - this.swayX) * blend;
+      this.swayY +=
+        (Math.max(-0.03, Math.min(0.03, (pose.lookDY || 0) * 0.00052)) - this.swayY) * blend;
     } else {
       this.swayX = 0;
       this.swayY = 0;
@@ -419,20 +450,45 @@ export class Viewmodel {
     this.root.position.set(
       gun.base.x + bobX + this.swayX,
       gun.base.y - bobY + this.swayY,
-      gun.base.z + pose.kick * 0.06,
+      gun.base.z + (pose.kick || 0) * 0.052,
     );
-    this.root.rotation.set(pose.kick * 0.08, 0, 0);
+    const kick = pose.kick || 0;
+    this.root.rotation.set(
+      kick * (gun.slides ? 0.115 : 0.072),
+      this.swayX * 0.45,
+      -this.swayX * 1.8,
+    );
+    if (this.grounded === false && pose.grounded) this.landing = 0;
+    this.grounded = pose.grounded;
+    this.landing = (this.landing ?? 1) + deltaTime;
+    const land =
+      Math.sin((Math.min(this.landing, 0.32) * Math.PI) / 0.16) * Math.exp(-this.landing * 10);
+    this.root.position.y -= land * 0.042;
+    this.root.rotation.x -= land * 0.081;
 
     this.rack = 0;
     if (pose.reload >= 0) {
+      this.inspecting = false;
+      this.pumpT = null;
+      this.shellDue = false;
       this.reloadGun = gun;
       this.animateReload(gun, pose.reload);
     } else if (this.reloadGun) {
       this.resetReload(this.reloadGun);
       this.reloadGun = null;
     }
+    // The same hand mesh follows the chosen grip and blends out during reload.
+    if (gun.handTo && gun.reloadHand) {
+      if (pose.reload < 0) gun.reloadHand.position.set(0, 0, 0);
+      if (gun.supportOffset)
+        gun.reloadHand.position.addScaledVector(
+          gun.supportOffset,
+          pose.reload >= 0 ? 1 - reachOf(pose.reload) : 1,
+        );
+    }
     this.katanaFx.group.visible = false;
     const knifeAnimation = knifeAnim(this.curId);
+    if (gun.hinge) gun.hinge.rotation.x = 0;
     if (gun.spin) {
       gun.spin.rotation.set(0, 0, 0);
       gun.spin.position.set(0, -0.06, 0);
@@ -463,18 +519,28 @@ export class Viewmodel {
       const inOut = seg(0, 0.18) * (1 - seg(0.82, 1));
       if (currentGun.melee) {
         knifeAnimation.inspect(this.root, inspectProgress, this, gun.spin);
+        if (gun.hinge) {
+          gun.hinge.rotation.x =
+            Math.PI * (seg(0.08, 0.19) - seg(0.23, 0.31) + seg(0.32, 0.41) - seg(0.42, 0.52));
+        }
       } else {
-        this.root.position.x -= 0.06 * inOut;
-        this.root.position.y += 0.03 * inOut;
+        const wide = currentGun.boltHandle || currentGun.shells;
+        this.root.position.x -= (wide ? 0.115 : 0.078) * inOut;
+        this.root.position.y += (currentGun.slides ? 0.058 : 0.034) * inOut;
+        this.root.position.z += (currentGun.slides ? 0.055 : -0.025) * inOut;
+        this.root.rotation.x -= 0.13 * pulseOf(inspectProgress, 0.34, 0.68);
         this.root.rotation.y -= 0.7 * seg(0.1, 0.35) - 1.1 * seg(0.45, 0.7) + 0.4 * seg(0.82, 1);
         this.root.rotation.z += 0.55 * seg(0.1, 0.35) - 0.9 * seg(0.45, 0.7) + 0.35 * seg(0.82, 1);
         this.root.rotation.x += 0.15 * inOut;
       }
     }
-    const drawRemaining = 1 - pose.draw;
+    const draw = pose.draw ?? 1;
+    const drawRemaining = 1 - segment(draw, 0, 0.85);
     if (drawRemaining > 0) {
-      this.root.position.y -= drawRemaining * 0.3;
-      this.root.rotation.x -= drawRemaining * 0.7;
+      this.root.position.y -= drawRemaining * (gun.melee ? 0.21 : 0.28);
+      this.root.position.z += drawRemaining * 0.048;
+      this.root.rotation.x -= drawRemaining * (gun.slides ? 0.93 : 0.58);
+      this.root.rotation.y += drawRemaining * (gun.melee ? -0.44 : 0.26);
     }
 
     if (this.tactical && !gun.nade) {
@@ -484,8 +550,13 @@ export class Viewmodel {
       this.root.position.y += breath * 0.0025;
       this.root.rotation.z += step * 0.023 + breath * 0.005;
       this.root.rotation.y += step * 0.012;
-      const lift = Math.sin(Math.PI * pose.draw);
-      this.root.rotation.z -= 0.17 * lift;
+      const lift = Math.sin(Math.PI * draw);
+      const catchPose = pulseOf(draw, 0.63, 1);
+      this.root.rotation.x += (gun.melee ? 0.17 : 0.045) * catchPose;
+      this.root.position.y += catchPose * 0.012;
+      if (gun.spin) gun.spin.rotation.x += Math.PI * 2 * segment(draw, 0.1, 0.88);
+      if (gun.hinge) gun.hinge.rotation.x += Math.PI * (1 - segment(draw, 0.19, 0.73));
+      this.root.rotation.z -= (gun.slides ? 0.33 : gun.melee ? 0.43 : 0.21) * lift;
       this.root.position.x += 0.024 * lift;
       if (gun.melee) {
         const sweep = Math.sin(Math.PI * this.swingT);
@@ -495,7 +566,9 @@ export class Viewmodel {
         this.root.position.z += 0.022 * thrust * Math.cos(2 * Math.PI * this.stabT);
       } else if (this.shotAge < 0.35) {
         const elapsed = this.shotAge;
-        const settle = Math.sin(elapsed * 31) * Math.exp(-elapsed * 15);
+        const frequency = gun.slides ? 38 : gun.boltHandle ? 24 : 31;
+        const settle = Math.sin(elapsed * frequency) * Math.exp(-elapsed * 15);
+        this.root.position.z += settle * (gun.slides ? 0.021 : 0.032);
         this.root.rotation.x += 0.054 * settle;
         this.root.rotation.z -= 0.036 * settle;
         this.root.position.y += 0.009 * settle;
@@ -537,6 +610,8 @@ export class Viewmodel {
       if (this.tactical) {
         const lob = nadeAnimation.lob;
         const recovery = ease(after);
+        this.root.rotation.y -=
+          0.15 * cockEase * (1 - blend) + 0.065 * Math.sin(recovery * Math.PI);
         const arc = Math.sin(Math.PI * blend);
         const tension = Math.sin(Math.PI * pull);
         this.root.position.x += 0.043 * cockEase - 0.095 * blend - 0.026 * tension;
@@ -606,7 +681,7 @@ export class Viewmodel {
           : this.pumpT < 0.4
             ? (this.pumpT - 0.18) / 0.22
             : Math.max(0, 1 - (this.pumpT - 0.4) / 0.2);
-      pistolGun.pump.position.z = blend * 0.11;
+      pistolGun.pump.position.z = blend * blend * (3 - 2 * blend) * 0.11;
       if (this.shellDue && this.pumpT > 0.3) {
         this.shellDue = false;
         this.eject(pistolGun, true);

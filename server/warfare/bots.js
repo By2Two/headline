@@ -24,7 +24,8 @@ import {
 import { MAPDATA, solidsNear, rayWorld } from '../../shared/warfare/world.js';
 import { createMilMoveState, stepMil } from '../../shared/warfare/movement.js';
 import { initSense, findCover } from './botsense.js';
-import { flyTo, pickLZ, heliportOf, vehGunner } from './botair.js';
+import { flyTo, returnPad } from '../flightController.js';
+import { pickLZ, heliportOf, vehGunner } from './botair.js';
 import {
   brainUpdate,
   hasTarget,
@@ -1131,7 +1132,7 @@ function dismountAll(room, api, vehicle, keep = () => false) {
 
 function pilotHeli(room, bot, vehicle, now, deltaTime, api) {
   const flight = vehicle.botFly;
-  const health = heliportOf(bot.team);
+  const heliport = heliportOf(bot.team);
   const sector = SECTORS.find((sector) => sector.id === flight.goal) || SECTORS[0];
   const definition = VEHICLES[vehicle.type];
   if (flight.phase !== 'return' && flight.phase !== 'board' && vehicle.hp < definition.hp * 0.4) {
@@ -1155,13 +1156,15 @@ function pilotHeli(room, bot, vehicle, now, deltaTime, api) {
     return;
   }
   if (flight.phase === 'go') {
-    const input = flyTo(
-      vehicle,
-      { x: flight.lz[0], z: flight.lz[1], alt: 75, speed: 45, land: true },
-      deltaTime,
-    );
+    const input = flyTo(vehicle, {
+      x: flight.lz[0],
+      z: flight.lz[1],
+      alt: 75,
+      speed: 45,
+      land: true,
+    });
     vehicle.botInput = input;
-    if (vehicle.onGround && input.dist < 25 && vehicle.rotor > 0.5) {
+    if (vehicle.onGround && input.dist < 6 && vehicle.rotor > 0.5) {
       flight.phase = 'unload';
       flight.unloadAt = now + 3500;
       dismountAll(room, api, vehicle, (other) => other === bot);
@@ -1189,7 +1192,7 @@ function pilotHeli(room, bot, vehicle, now, deltaTime, api) {
     const orbitRadius = sector.r + 90;
     const targetX = sector.x + Math.cos(flight.ang) * orbitRadius;
     const targetZ = sector.z + Math.sin(flight.ang) * orbitRadius;
-    const input = flyTo(vehicle, { x: targetX, z: targetZ, alt: 70, speed: 22 }, deltaTime);
+    const input = flyTo(vehicle, { x: targetX, z: targetZ, alt: 70, speed: 22 });
     if (input.dist < 120) {
       input.yaw = Math.max(
         -1,
@@ -1209,13 +1212,10 @@ function pilotHeli(room, bot, vehicle, now, deltaTime, api) {
     }
     return;
   }
-  const currentInput = flyTo(
-    vehicle,
-    { x: health.x, z: health.z, alt: 70, speed: 45, land: true },
-    deltaTime,
-  );
+  const destination = returnPad(room.mil.vehicles, vehicle, heliport);
+  const currentInput = flyTo(vehicle, destination);
   vehicle.botInput = currentInput;
-  if (vehicle.onGround && currentInput.dist < 30) {
+  if (vehicle.onGround && destination.land && currentInput.dist < 6) {
     vehicle.botFly = null;
     vehicle.botInput = { engine: false, coll: -1, yaw: 0, pitch: 0, roll: 0 };
     dismountAll(room, api, vehicle);
@@ -1256,7 +1256,8 @@ function vehicleStuck(room, bot, vehicle, now, api) {
     dismountAll(room, api, vehicle);
     return true;
   }
-  bot.bot.reverseUntil = now + STUCK_REVERSE_MS;
+  bot.bot.unstickUntil = now + STUCK_REVERSE_MS;
+  bot.bot.reverseUntil = bot.bot.unstickUntil;
   bot.bot.route = null;
   return false;
 }

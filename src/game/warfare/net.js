@@ -317,6 +317,15 @@ export class MilNet extends Net {
         },
         flipped: newer[28] || 0,
         burning: newer[29] || 0,
+        ...(newer.length >= 35
+          ? {
+              vx: newer[30] / 100,
+              vy: newer[31] / 100,
+              vz: newer[32] / 100,
+              coll: newer[33] / 100,
+              passengers: newer[34],
+            }
+          : {}),
       });
     }
     return out;

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { registerMounts } from './weaponMounts.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
@@ -213,7 +214,15 @@ function buildR8(withHands = true) {
       { bevel: 0.005 },
     ),
   );
-  group.add(box(0.016, 0.01, 0.2, METAL, 0, 0.04, -0.21));
+  group.add(
+    shell(METAL, [
+      [-0.31, 0.016, 0.03, 0.044],
+      [-0.28, 0.022, 0.026, 0.046],
+      [-0.131, 0.022, 0.026, 0.046],
+      [-0.107, 0.024, 0.024, 0.049],
+    ]),
+  );
+  inset(group, 0.024, -0.205, 0, 0.139, 0.017, DARK, 5);
   group.add(
     plate(
       DARK,
@@ -425,6 +434,7 @@ function addMagazine(
       [width + 0.005, 0.011, depth + 0.008, 0, -height, offsetAt(1), -curve * 0.9],
     ]),
   );
+  magazine.userData.extension = { height, depth, width, offset: offsetAt(1) };
   magazine.userData.dir = new THREE.Vector3(0, -1, -Math.abs(curve) * 0.45).normalize();
   magazine.userData.bottom = new THREE.Vector3(0, top - height, positionZ + offsetAt(1));
   group.add(magazine);
@@ -695,204 +705,202 @@ function addStock(group, { kind, z: positionZ, length = 0.24, material, bullpup 
   }
 }
 
-// The gun's body, cut to the outline of its family instead of two stacked boxes.
-function addReceiver(group, { style, body, width, height, front, rear, magZ }) {
-  const top = height * 0.48;
-  const mid = height * 0.04;
-  const bottom = -height * 0.475;
-  if (style === 'ak') {
-    // Stamped lower receiver with the trunnion step, rounded dust cover and the long selector.
-    group.add(
-      plate(body, width, [
-        [front, mid],
-        [front, bottom * 0.7],
-        [front + 0.03, bottom],
-        [rear - 0.035, bottom],
-        [rear, bottom * 0.4],
-        [rear, mid],
-      ]),
-    );
-    group.add(
-      plate(
-        body,
-        width * 0.84,
-        [
-          [front + 0.012, mid - 0.002],
-          [front + 0.012, top * 0.5],
-          ['q', front + 0.018, top, front + 0.07, top],
-          [rear - 0.06, top],
-          ['q', rear - 0.012, top, rear - 0.008, top * 0.45],
-          [rear - 0.008, mid - 0.002],
-        ],
-        { bevel: 0.006 },
-      ),
-    );
-    group.add(
-      mergedBoxes(
-        body,
-        [0.3, 0.45, 0.6].map((along) => [
-          width * 0.86,
-          0.006,
-          0.01,
-          0,
-          top - 0.004,
-          front + (rear - front) * along,
-        ]),
-      ),
-    );
-    group.add(box(0.016, 0.012, 0.06, DARK, 0, top + 0.004, front + 0.04, 0.06));
-    group.add(
-      plate(
-        DARK,
-        0.004,
-        [
-          [rear - 0.05, 0.0],
-          [rear - 0.17, -0.01],
-          [rear - 0.17, -0.022],
-          [rear - 0.05, -0.014],
-        ],
-        { offsetX: width / 2 + 0.002, bevel: 0.001 },
-      ),
-    );
-  } else if (style === 'ar') {
-    // Flat-top upper over a lower with its flared magazine well.
-    group.add(
-      plate(body, width * 0.94, [
-        [front, mid],
-        [front, top * 0.8],
-        [front + 0.012, top],
-        [rear - 0.012, top],
-        [rear, top * 0.7],
-        [rear, mid],
-      ]),
-    );
-    group.add(
-      plate(body, width, [
-        [front + 0.01, mid + 0.004],
-        [front + 0.01, bottom * 0.55],
-        [magZ - 0.044, bottom * 0.62],
-        [magZ - 0.046, bottom * 1.42],
-        [magZ + 0.04, bottom * 1.3],
-        [magZ + 0.046, bottom * 0.95],
-        [rear - 0.05, bottom * 0.95],
-        [rear, bottom * 0.15],
-        [rear, mid + 0.004],
-      ]),
-    );
-    group.add(cyl(0.007, 0.022, DARK, width / 2 + 0.003, top * 0.45, rear - 0.05));
-    group.add(box(0.008, 0.018, 0.022, body, width / 2 + 0.001, top * 0.5, rear - 0.088));
-    group.add(box(0.004, 0.011, 0.013, DARK, width / 2 + 0.001, bottom * 0.5, magZ + 0.034));
-    group.add(box(0.03, 0.008, 0.016, DARK, 0, top - 0.003, rear - 0.003));
-  } else {
-    group.add(
-      plate(
-        body,
-        width,
-        [
-          [front, bottom * 0.75],
-          [front + 0.014, bottom],
-          [rear - 0.014, bottom],
-          [rear, bottom * 0.65],
-          [rear, top * 0.7],
-          [rear - 0.014, top],
-          [front + 0.014, top],
-          [front, top * 0.7],
-        ],
-        { bevel: 0.005 },
-      ),
-    );
+// Cross sections in viewmodel space. One surface wraps around the shoulders
+// and tapers towards both ends, with continuous UVs along the long faces.
+function shell(material, sections) {
+  const positions = [],
+    uv = [];
+  function tri(a, b, c) {
+    for (const p of [a, b, c]) {
+      positions.push(...p);
+      uv.push(p[2] * SKIN_UV_SCALE, (p[1] + p[0]) * SKIN_UV_SCALE);
+    }
   }
-  // Ejection port with the bolt carrier showing, and the charging handle.
-  const portZ = style === 'ar' ? magZ + 0.03 : (front + rear) / 2 - (rear - front) * 0.05;
-  group.add(box(0.005, height * 0.2, 0.072, BLACK, width / 2 - 0.0015, height * 0.2, portZ));
-  group.add(
-    box(0.005, height * 0.11, 0.04, BARREL_STEEL, width / 2 - 0.001, height * 0.2, portZ + 0.012),
-  );
-  if (style !== 'ar') {
-    group.add(box(0.022, 0.011, 0.013, DARK, width / 2 + 0.008, height * 0.2, portZ + 0.036));
+  let prev;
+  for (const [z, width, low, high, shoulder = 0.62] of sections) {
+    const x = width / 2;
+    const edge = Math.min(0.006, (high - low) * 0.19, x * 0.26);
+    const ring = [
+      [-x + edge, low],
+      [x - edge, low],
+      [x, low + edge],
+      [x, high - edge * 1.55],
+      [x * shoulder, high],
+      [-x * shoulder, high],
+      [-x, high - edge * 1.55],
+      [-x, low + edge],
+    ].map(([a, b]) => [a, b, z]);
+    if (prev) {
+      for (let i = 0; i < 8; i++) {
+        const next = (i + 1) % 8;
+        tri(prev[i], prev[next], ring[next]);
+        tri(prev[i], ring[next], ring[i]);
+      }
+    } else for (let i = 1; i < 7; i++) tri(ring[0], ring[i + 1], ring[i]);
+    prev = ring;
+  }
+  for (let i = 1; i < 7; i++) tri(prev[0], prev[i], prev[i + 1]);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geometry.computeVertexNormals();
+  return new THREE.Mesh(geometry, material);
+}
+
+const brassTrim = mat(0xc79755, 0.34, 0.75);
+const slate = mat(0x525d64, 0.46, 0.72);
+function inset(group, width, z, y, length, h, material, count = 3) {
+  const a = z - length / 2,
+    b = z + length / 2,
+    bevel = Math.min(length * 0.16, h * 0.42);
+  for (const sign of [-1, 1]) {
+    group.add(
+      plate(
+        material,
+        0.003,
+        [
+          [a, y],
+          [a + bevel, y + h / 2],
+          [b, y + h / 2],
+          [b - bevel, y - h / 2],
+          [a, y - h / 2],
+        ],
+        { offsetX: (sign * width) / 2, bevel: 0.0008 },
+      ),
+    );
+    if (!fine) continue;
+    for (const t of [0.14, 0.86]) {
+      const pin = cyl(
+        Math.min(h * 0.13, 0.003),
+        0.002,
+        slate,
+        sign * (width / 2 + 0.002),
+        y,
+        a + length * t,
+      );
+      pin.rotation.set(0, Math.PI / 2, 0);
+      group.add(pin);
+    }
+    for (let i = 0; i < count; i++)
+      group.add(
+        box(
+          0.0016,
+          h * 0.51,
+          0.003,
+          i === 0 ? brassTrim : BLACK,
+          sign * (width / 2 + 0.0018),
+          y,
+          z + (i - count / 2) * 0.007,
+          -0.37,
+        ),
+      );
   }
 }
 
-function addHandguard(group, { kind, z: positionZ, length, material, y: positionY = -0.005 }) {
-  const center = positionZ - length / 2;
-  if (kind === 'rail') {
-    group.add(box(0.056, 0.056, length, material, 0, positionY, center));
-    for (const [rotationX, rotationY, rotationZ] of [
-      [0, positionY + 0.03, 0],
-      [0, positionY - 0.03, Math.PI],
-      [0.03, positionY, -Math.PI / 2],
-      [-0.03, positionY, Math.PI / 2],
-    ]) {
-      const rail = new THREE.Group();
-      addRail(rail, {
-        y: 0,
-        fromZ: positionZ - length + 0.01,
-        toZ: positionZ - 0.01,
-        width: 0.018,
-      });
-      rail.position.set(rotationX, rotationY, 0);
-      rail.rotation.z = rotationZ;
-      group.add(rail);
-    }
-  } else if (kind === 'wood') {
-    // Lower handguard with its palm swell, upper guard over the gas tube.
+function addReceiver(group, { style, body, width: w, height: h, front: a, rear: b, magZ }) {
+  const top = h * 0.48,
+    low = -h * 0.475,
+    mid = h * 0.04;
+  const ar = style === 'ar',
+    stamped = style === 'ak';
+  const span = b - a;
+  const shoulder = stamped ? 0.42 : ar ? 0.71 : 0.82;
+  group.add(
+    shell(body, [
+      [a, w * 0.76, mid - 0.004, top * 0.65],
+      [a + 0.024, w * 0.94, mid - 0.004, top, shoulder],
+      [b - 0.035, w * 0.94, mid - 0.004, top, shoulder],
+      [b, w * 0.7, mid - 0.004, top * 0.65],
+    ]),
+  );
+  group.add(
+    plate(
+      stamped ? GUNMETAL : body,
+      w,
+      [
+        [a, mid],
+        [a + 0.008, low * 0.53],
+        [a + span * 0.12, low * 0.88],
+        [b - span * 0.22, low],
+        [b - 0.009, low * 0.57],
+        [b, mid],
+      ],
+      { bevel: 0.004 },
+    ),
+  );
+  if (ar)
     group.add(
-      plate(
-        material,
-        0.06,
-        [
-          [positionZ, positionY + 0.012],
-          [positionZ, positionY - 0.034],
-          [positionZ - length * 0.45, positionY - 0.04],
-          [positionZ - length, positionY - 0.026],
-          [positionZ - length, positionY + 0.012],
-        ],
-        { bevel: 0.007 },
-      ),
-    );
-    group.add(
-      plate(
-        material,
-        0.046,
-        [
-          [positionZ - 0.01, positionY + 0.02],
-          [positionZ - 0.01, positionY + 0.04],
-          [positionZ - length * 0.86, positionY + 0.04],
-          [positionZ - length * 0.86, positionY + 0.02],
-        ],
-        { bevel: 0.008 },
-      ),
-    );
-    group.add(cyl(0.008, length * 0.3, DARK, 0, positionY + 0.03, positionZ - length * 0.99));
-    group.add(
-      mergedBoxes(DARK, [
-        [0.064, 0.008, 0.012, 0, positionY - 0.01, positionZ - length + 0.008],
-        [0.064, 0.05, 0.012, 0, positionY, positionZ - 0.006],
+      plate(body, w * 0.92, [
+        [magZ - 0.049, -0.012],
+        [magZ - 0.044, low - 0.021],
+        [magZ + 0.039, low - 0.015],
+        [magZ + 0.053, -0.012],
       ]),
     );
-  } else if (kind === 'ribbed') {
-    group.add(box(0.058, 0.054, length, material, 0, positionY, center));
-    const ribs = [];
-    for (
-      let rotationZ = positionZ - length + 0.015;
-      rotationZ < positionZ - 0.01;
-      rotationZ += 0.022
-    ) {
-      ribs.push([0.06, 0.008, 0.008, 0, positionY - 0.022, rotationZ]);
-    }
-    group.add(mergedBoxes(DARK, ribs));
-  } else if (kind === 'tube') {
-    group.add(cyl(0.03, length, material, 0, positionY + 0.008, center));
-    const slots = [];
-    for (
-      let rotationZ = positionZ - length + 0.02;
-      rotationZ < positionZ - 0.015;
-      rotationZ += 0.03
-    ) {
-      slots.push([0.062, 0.01, 0.016, 0, positionY + 0.008, rotationZ]);
-    }
-    group.add(mergedBoxes(BLACK, slots));
+  const center = (a + b) / 2;
+  inset(
+    group,
+    w,
+    center,
+    low * 0.45,
+    span * 0.49,
+    h * 0.27,
+    stamped ? METAL : DARK,
+    stamped ? 2 : 4,
+  );
+  group.add(box(w * 0.95, h * 0.14, span * 0.32, BLACK, 0, h * 0.235, center - span * 0.07));
+  group.add(box(w * 0.968, h * 0.082, span * 0.15, slate, 0, h * 0.235, center));
+  for (const s of [-1, 1]) {
+    group.add(box(0.009, 0.012, 0.029, DARK, s * w * 0.48, -0.006, b - span * 0.2, 0.19));
+    if (stamped)
+      group.add(box(0.005, 0.009, span * 0.28, DARK, s * w * 0.47, 0.012, b - span * 0.25, 0.09));
   }
+  if (fine)
+    for (let i = 0; i < 4; i++)
+      group.add(box(w * 0.952, h * 0.21, 0.004, DARK, 0, top * 0.47, a + 0.034 + i * 0.009, -0.28));
+}
+
+function addHandguard(group, { kind, z: b, length, material }) {
+  const a = b - length;
+  const wood = kind === 'wood',
+    rail = kind === 'rail',
+    round = kind === 'tube';
+  const top = wood ? 0.034 : round ? 0.03 : 0.025;
+  const low = wood ? -0.043 : round ? -0.029 : -0.035;
+  const w = rail ? 0.056 : 0.059;
+  group.add(
+    shell(material, [
+      [a, w * 0.82, low + 0.009, top - 0.005],
+      [a + length * 0.13, w, low, top, round ? 0.38 : 0.63],
+      [a + length * 0.78, w, low, top, round ? 0.38 : 0.63],
+      [b, w * 0.86, low + 0.004, top - 0.003],
+    ]),
+  );
+  for (const z of [a + 0.005, b - 0.005])
+    group.add(
+      shell(DARK, [
+        [z - 0.005, w + 0.003, low - 0.001, top + 0.001],
+        [z + 0.005, w + 0.003, low - 0.001, top + 0.001],
+      ]),
+    );
+  if (rail) addRail(group, { y: top + 0.002, fromZ: a + 0.009, toZ: b - 0.009 });
+  if (wood) {
+    group.add(box(w + 0.002, 0.004, length * 0.8, DARK, 0, 0.01, (a + b) / 2));
+    inset(group, w, (a + b) / 2, -0.011, length * 0.6, 0.019, WOOD, 0);
+  } else {
+    const n = Math.max(2, Math.floor(length / (kind === 'ribbed' ? 0.017 : 0.03)));
+    const step = (length * 0.72) / n;
+    for (let i = 0; i < n; i++) {
+      const z = a + length * 0.14 + step * (i + 0.5);
+      group.add(box(w + 0.001, 0.012, step * 0.66, BLACK, 0, 0.005, z, rail ? 0 : -0.28));
+      if (fine) group.add(box(w + 0.002, 0.011, step * 0.28, DARK, 0, low + 0.012, z, 0.25));
+    }
+  }
+  return {
+    side: [w / 2, 0, a + Math.min(0.049, length * 0.35)],
+    lower: [low, a + length * 0.46],
+    front: [a + 0.016, top],
+  };
 }
 
 function rifleLike(config, withHands) {
@@ -925,26 +933,47 @@ function rifleLike(config, withHands) {
   if (config.topRail) {
     addRail(group, { y: height * 0.48 + 0.003, fromZ: front + 0.02, toZ: rear - 0.03 });
   }
+  let top = height * 0.48 + (config.topRail ? 0.009 : 0);
   if (config.carry) {
-    group.add(box(0.022, 0.03, length * 0.5, BLACK, 0, height / 2 + 0.017, baseZ));
+    const a = baseZ - length * 0.27,
+      b = baseZ + length * 0.27;
+    const y = height * 0.48;
     group.add(
-      mergedBoxes(BLACK, [
-        [0.016, 0.018, 0.012, 0, height / 2 + 0.004, baseZ - length * 0.22],
-        [0.016, 0.018, 0.012, 0, height / 2 + 0.004, baseZ + length * 0.22],
+      plate(DARK, 0.024, [
+        [a, y - 0.006],
+        [a + 0.024, y + 0.036],
+        [b - 0.014, y + 0.036],
+        [b, y - 0.006],
+        [b - 0.018, y - 0.006],
+        [b - 0.029, y + 0.022],
+        [a + 0.034, y + 0.022],
+        [a + 0.019, y - 0.006],
       ]),
     );
+    top = y + 0.036;
   }
-
   const hgLength = config.hg ?? 0.24;
   const hgFront = front + 0.03 - hgLength;
-  if (hgLength > 0) {
-    addHandguard(group, {
-      kind: config.handguard ?? 'tube',
-      z: front + 0.03,
-      length: hgLength,
-      material: furn,
-    });
-  }
+  const sockets =
+    hgLength > 0
+      ? addHandguard(group, {
+          kind: config.handguard ?? 'tube',
+          z: front + 0.03,
+          length: hgLength,
+          material: furn,
+        })
+      : {
+          side: [width / 2, 0, front + 0.045],
+          lower: [-height * 0.4, front + 0.052],
+          front: [front + 0.028, top],
+        };
+  const opticZ = config.carry ? baseZ : Math.max(front + 0.075, Math.min(-0.076, baseZ));
+  sockets.sight = [
+    top,
+    opticZ,
+    config.carry ? baseZ + length * 0.18 : rear - 0.049,
+    ...sockets.front,
+  ];
   const barrelLength = config.barrel ?? 0.3;
   const barrelRadius = config.br ?? 0.011;
   const barrelBack = hgLength > 0 ? hgFront + 0.05 : front + 0.02;
@@ -958,12 +987,14 @@ function rifleLike(config, withHands) {
     group.add(box(0.026, 0.03, 0.02, DARK, 0, 0.018, hgFront - 0.012));
   }
   if (!config.scope && !config.carry) {
-    group.add(sight(box(0.005, 0.03, 0.006, DARK, 0, 0.04, muzzleZ + 0.05)));
+    const [z, y] = sockets.front;
+    const post = top + 0.017 - y;
+    group.add(sight(box(0.005, post + 0.003, 0.006, DARK, 0, y + post / 2, z)));
     group.add(
       sight(
         mergedBoxes(
           DARK,
-          [-1, 1].map((side) => [0.004, 0.026, 0.012, side * 0.011, 0.038, muzzleZ + 0.05]),
+          [-1, 1].map((side) => [0.004, 0.026, 0.012, side * 0.011, y + 0.011, z]),
         ),
       ),
     );
@@ -971,14 +1002,7 @@ function rifleLike(config, withHands) {
       sight(
         mergedBoxes(
           DARK,
-          [-1, 1].map((side) => [
-            0.006,
-            0.016,
-            0.01,
-            side * 0.007,
-            height * 0.48 + 0.008,
-            rear - 0.03,
-          ]),
+          [-1, 1].map((side) => [0.006, 0.016, 0.01, side * 0.007, top + 0.007, sockets.sight[2]]),
         ),
       ),
     );
@@ -1054,8 +1078,9 @@ function rifleLike(config, withHands) {
     );
     magSpot = { y: -0.2, z: gripZ - 0.01 };
   }
+  const stockSupport = new THREE.Group();
   if (config.foregrip) {
-    group.add(box(0.026, 0.07, 0.03, BLACK, 0, -0.07, (hgLength > 0 ? hgFront : front) + 0.03));
+    stockSupport.add(box(0.026, 0.077, 0.03, BLACK, 0, sockets.lower[0] - 0.031, sockets.lower[1]));
   }
 
   addStock(group, {
@@ -1084,11 +1109,14 @@ function rifleLike(config, withHands) {
     group.add(boltHandle);
   }
   if (config.bipod) {
+    const [y, z] = sockets.lower;
+    stockSupport.add(box(0.065, 0.014, 0.026, DARK, 0, y, z));
     for (const side of [-1, 1]) {
-      group.add(box(0.01, 0.13, 0.01, DARK, side * 0.03, -0.06, muzzleZ + 0.18, 0.5));
-      group.add(box(0.014, 0.008, 0.02, BLACK, side * 0.03, -0.115, muzzleZ + 0.145));
+      stockSupport.add(box(0.011, 0.131, 0.013, DARK, side * 0.028, y - 0.056, z - 0.03, 0.5));
+      stockSupport.add(box(0.017, 0.012, 0.022, BLACK, side * 0.028, y - 0.114, z - 0.061));
     }
   }
+  if (stockSupport.children.length) group.add(stockSupport);
   const support = hgLength > 0 ? front + 0.03 - hgLength / 2 : baseZ - length * 0.3;
   if (withHands) {
     hands(group, true, support, gripZ - 0.01);
@@ -1098,6 +1126,8 @@ function rifleLike(config, withHands) {
     muzzle: new THREE.Vector3(0, 0.012, muzzleZ),
     base: new THREE.Vector3(0.2, -0.2, -0.34),
     support,
+    sockets,
+    stockSupport,
     silenced: !!config.suppressor,
     mags,
     boltHandle,
@@ -1202,7 +1232,24 @@ function buildAwp(withHands = true) {
     ),
   );
   // Black action sitting in the chassis, with the scope rail on top.
-  group.add(box(0.036, 0.024, 0.45, DARK, 0, 0.044, -0.115));
+  group.add(
+    shell(DARK, [
+      [-0.346, 0.029, 0.024, 0.054],
+      [-0.303, 0.04, 0.028, 0.056],
+      [0.078, 0.04, 0.029, 0.056],
+      [0.112, 0.032, 0.03, 0.051],
+    ]),
+  );
+  inset(group, 0.05, -0.398, -0.006, 0.22, 0.027, GREEN_STOCK, 5);
+  inset(group, 0.05, 0.353, -0.04, 0.119, 0.047, GUNMETAL);
+  group.add(
+    shell(GREEN_STOCK, [
+      [-0.562, 0.045, -0.023, 0.012],
+      [-0.522, 0.052, -0.036, 0.015],
+      [-0.333, 0.052, -0.039, 0.018],
+      [-0.31, 0.05, -0.033, 0.016],
+    ]),
+  );
   addRail(group, { y: 0.059, fromZ: -0.3, toZ: 0.06 });
   group.add(cyl(0.014, 0.05, DARK, 0, 0.044, 0.128));
   group.add(box(0.005, 0.016, 0.085, BLACK, 0.0245, 0.02, -0.12));
@@ -1330,21 +1377,15 @@ function shotgunLike(config, height) {
   const furn = config.furn ?? WOOD;
   const barrelLength = config.barrel ?? 0.6;
   group.add(
-    plate(
-      body,
-      0.054,
-      [
-        [-0.2, 0.044],
-        [-0.2, -0.026],
-        [-0.17, -0.034],
-        [0.07, -0.034],
-        [0.1, -0.012],
-        [0.1, 0.03],
-        [0.08, 0.044],
-      ],
-      { bevel: 0.005 },
-    ),
+    shell(body, [
+      [-0.202, 0.046, -0.024, 0.036],
+      [-0.179, 0.054, -0.034, 0.044],
+      [0.059, 0.054, -0.034, 0.044],
+      [0.085, 0.05, -0.028, 0.04],
+      [0.104, 0.042, -0.012, 0.026],
+    ]),
   );
+  inset(group, 0.054, -0.052, -0.014, 0.17, 0.023, DARK, 4);
   group.add(box(0.005, 0.02, 0.075, BARREL_STEEL, 0.0265, 0.012, -0.07));
   group.add(box(0.004, 0.022, 0.07, BLACK, 0.027, 0.012, -0.07));
   group.add(box(0.02, 0.006, 0.26, DARK, 0, 0.047, -0.05));
@@ -1366,7 +1407,15 @@ function shotgunLike(config, height) {
   }
   addRifleGrip(group, { z: 0.06, material: furn, rake: 0.32, length: 0.1 });
   const pump = new THREE.Group();
-  pump.add(box(0.052, 0.05, 0.17, furn, 0, -0.02, -0.32));
+  pump.add(
+    shell(furn, [
+      [-0.405, 0.04, -0.041, 0.002],
+      [-0.391, 0.053, -0.048, 0.006],
+      [-0.26, 0.053, -0.048, 0.006],
+      [-0.235, 0.042, -0.036, 0.004],
+    ]),
+  );
+  inset(pump, 0.053, -0.321, -0.018, 0.109, 0.023, DARK, 6);
   const grooves = [];
   for (let positionZ = -0.39; positionZ < -0.25; positionZ += 0.018) {
     grooves.push([0.054, 0.004, 0.006, 0, -0.045, positionZ]);
@@ -1375,13 +1424,24 @@ function shotgunLike(config, height) {
   group.add(pump);
   if (height) {
     hands(group, false, 0, 0.05);
-    supportHand(pump, -0.32, -0.062);
+    const left = new THREE.Group();
+    supportHand(left, -0.32, -0.062);
+    pump.add(left);
+    group.userData.reloadHand = left;
   }
   return {
     group: group,
-    muzzle: new THREE.Vector3(0, 0.022, -0.2 - barrelLength),
+    muzzle: new THREE.Vector3(0, 0.022, -0.21 - barrelLength),
     base: new THREE.Vector3(0.2, -0.2, -0.34),
     pump: config.pump ? pump : null,
+    supportY: -0.062,
+    reloadHand: group.userData.reloadHand,
+    handTo: new THREE.Vector3(-0.014, -0.065, 0.26),
+    sockets: {
+      sight: [0.05, -0.068, 0.04, -0.2 - barrelLength + 0.029, 0.038],
+      side: [0.015, 0.022, -0.2 - barrelLength + 0.058],
+      lower: [-0.047, -0.35],
+    },
     mags,
     shells: config.mag !== 'box',
     support: -0.32,
@@ -1460,7 +1520,15 @@ function buildP90(withHands = true) {
       { bevel: 0.006 },
     ),
   );
-  group.add(box(0.058, 0.132, 0.012, BLACK, 0, -0.024, 0.206));
+  group.add(
+    shell(BLACK, [
+      [0.198, 0.056, -0.091, 0.042],
+      [0.208, 0.062, -0.094, 0.038],
+      [0.216, 0.055, -0.081, 0.031],
+    ]),
+  );
+  inset(group, 0.056, 0.146, -0.034, 0.096, 0.059, GUNMETAL, 4);
+  inset(group, 0.056, -0.151, -0.026, 0.076, 0.042, DARK, 2);
   group.add(box(0.007, 0.024, 0.006, DARK, 0, -0.05, -0.03, 0.35));
   group.add(box(0.016, 0.012, 0.022, DARK, 0.03, 0.03, -0.1));
   group.add(box(0.005, 0.012, 0.06, BLACK, 0.0255, 0.02, 0.02));
@@ -1502,7 +1570,8 @@ function buildP90(withHands = true) {
     ),
   );
   const magazine = new THREE.Group();
-  magazine.userData.dir = new THREE.Vector3(0, 1, 0.15);
+  magazine.userData.dir = new THREE.Vector3(0, 0.16, 1).normalize();
+  magazine.userData.bottom = new THREE.Vector3(0, 0.062, 0.09);
   magazine.add(box(0.05, 0.022, 0.27, P90_MAG, 0, 0.062, 0.0));
   magazine.add(box(0.036, 0.01, 0.23, P90_ROUNDS, 0, 0.06, 0.0));
   magazine.add(box(0.052, 0.024, 0.02, BLACK, 0, 0.062, 0.14));
@@ -1569,23 +1638,27 @@ function buildAug(withHands = true) {
   // Hand guard from the heel of the grip up to the fore-end, and the trigger inside it.
   group.add(box(0.022, 0.013, 0.15, GREEN_STOCK, 0, -0.085, -0.127, Math.PI / 4));
   group.add(box(0.007, 0.024, 0.006, DARK, 0, -0.055, -0.085, 0.35));
-  // Folding foregrip.
-  group.add(
-    plate(
-      GREEN_STOCK,
-      0.03,
-      [
-        [-0.2, -0.018],
-        [-0.196, -0.142],
-        [-0.166, -0.142],
-        [-0.16, -0.018],
-      ],
-      { bevel: 0.007 },
-    ),
+  const stockSupport = new THREE.Group();
+  stockSupport.add(
+    shell(GREEN_STOCK, [
+      [-0.2, 0.016, -0.127, -0.018],
+      [-0.192, 0.03, -0.141, -0.018],
+      [-0.167, 0.03, -0.141, -0.018],
+      [-0.16, 0.02, -0.119, -0.018],
+    ]),
   );
-  group.add(box(0.034, 0.02, 0.05, DARK, 0, -0.022, -0.18));
+  group.add(stockSupport, box(0.034, 0.02, 0.05, DARK, 0, -0.022, -0.18));
   // Aluminium receiver riding on top of the stock, ejection port on the right.
-  group.add(box(0.04, 0.034, 0.27, GUNMETAL, 0, 0.05, -0.075));
+  group.add(
+    shell(GUNMETAL, [
+      [-0.21, 0.034, 0.033, 0.057],
+      [-0.191, 0.042, 0.033, 0.067],
+      [0.032, 0.042, 0.033, 0.067],
+      [0.064, 0.035, 0.031, 0.055],
+    ]),
+  );
+  inset(group, 0.05, 0.164, -0.017, 0.196, 0.045, GREEN, 4);
+  inset(group, 0.05, -0.122, 0.006, 0.129, 0.032, GREEN, 3);
   group.add(box(0.005, 0.02, 0.07, BLACK, 0.0255, 0.026, 0.16));
   group.add(box(0.005, 0.011, 0.04, BARREL_STEEL, 0.026, 0.026, 0.168));
   group.add(box(0.012, 0.012, 0.03, DARK, 0.026, 0.0, -0.02));
@@ -1668,6 +1741,7 @@ function buildAug(withHands = true) {
     ]),
   );
   magazine.userData.dir = new THREE.Vector3(0, -1, 0);
+  magazine.userData.extension = { height: 0.156, width: 0.03, depth: 0.062, offset: -0.011 };
   magazine.userData.bottom = new THREE.Vector3(0, -0.23, 0.19);
   group.add(magazine);
   const support = -0.18;
@@ -1694,6 +1768,7 @@ function buildAug(withHands = true) {
     base: new THREE.Vector3(0.2, -0.2, -0.34),
     support,
     supportY: -0.09,
+    stockSupport,
     silenced: false,
     mags: [magazine],
     boltHandle,
@@ -1748,16 +1823,66 @@ function knifeHandle(group, { length, material, z: positionZ = 0 }) {
     ),
   );
   group.add(box(0.03, 0.042, 0.012, DARK, 0, -0.061, back + 0.005));
+  for (const z of [back - 0.01, front + 0.009]) {
+    group.add(box(0.029, 0.039, 0.004, brassTrim, 0, -0.061, z));
+  }
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 6; i++)
+      group.add(
+        box(
+          0.002,
+          0.026,
+          0.003,
+          DARK,
+          side * 0.014,
+          -0.06,
+          front + 0.021 + (i * (length - 0.042)) / 5,
+          0.36,
+        ),
+      );
+  }
 }
 
-const blade = (group, points, options = {}) => {
-  const mesh = plate(STEEL, options.thickness ?? 0.007, points, {
-    holes: options.holes,
-    bevel: 0.0032,
+// Each section follows the silhouette in the Y/Z plane. Taper the faces
+// towards the tip and split the polished bevel from the skinnable flats.
+function blade(group, stations, width = 0.007) {
+  const faces = [[], [], []];
+  const add = (target, ...points) => {
+    for (const point of points) target.push(...point);
+  };
+  let prev;
+  for (const [z, spine, edge, scale = 1] of stations) {
+    const r = (width * scale) / 2;
+    const at = (f) => spine + (edge - spine) * f;
+    const ring = [
+      [0, spine, z],
+      [-r, at(0.19), z],
+      [-r, at(0.67), z],
+      [0, edge, z],
+      [r, at(0.67), z],
+      [r, at(0.19), z],
+    ];
+    if (prev) {
+      for (let i = 0; i < 6; i++) {
+        const j = (i + 1) % 6;
+        const out = faces[[1, 0, 2, 2, 0, 1][i]];
+        add(out, prev[i], ring[i], ring[j], prev[i], ring[j], prev[j]);
+      }
+    } else for (let i = 1; i < 5; i++) add(faces[0], ring[0], ring[i], ring[i + 1]);
+    prev = ring;
+  }
+  for (let i = 1; i < 5; i++) add(faces[0], prev[0], prev[i + 1], prev[i]);
+  faces.forEach((positions, index) => {
+    const geo = new THREE.BufferGeometry();
+    const uv = [];
+    for (let i = 0; i < positions.length; i += 3)
+      uv.push(-positions[i + 2] * SKIN_UV_SCALE, positions[i + 1] * SKIN_UV_SCALE);
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.computeVertexNormals();
+    group.add(new THREE.Mesh(geo, [STEEL, slate, CHROME][index]));
   });
-  group.add(mesh);
-  return mesh;
-};
+}
 
 // Cross guard between handle and blade.
 const guard = (group, positionZ, top, bottom, thickness = 0.03) =>
@@ -1798,16 +1923,14 @@ function buildKnife(height = true) {
   knifeHandle(group, { length: 0.12, material: BLACK });
   guard(group, -0.066, -0.03, -0.094);
   blade(group, [
-    [-0.073, -0.044],
-    [-0.185, -0.044],
-    ['q', -0.225, -0.048, -0.27, -0.066],
-    ['q', -0.236, -0.084, -0.19, -0.085],
-    [-0.096, -0.085],
-    [-0.09, -0.078],
-    [-0.08, -0.078],
-    [-0.073, -0.072],
+    [-0.07, -0.042, -0.079],
+    [-0.093, -0.041, -0.085],
+    [-0.173, -0.042, -0.086],
+    [-0.21, -0.051, -0.083, 0.88],
+    [-0.252, -0.058, -0.073, 0.56],
+    [-0.279, -0.058, -0.059, 0.08],
   ]);
-  group.add(box(0.0085, 0.006, 0.1, DARK, 0, -0.054, -0.135));
+  group.add(box(0.008, 0.004, 0.078, slate, 0, -0.055, -0.137));
   return meleeResult(group, height, -0.3);
 }
 
@@ -1831,16 +1954,18 @@ function buildMachete(height = true) {
   blade(
     group,
     [
-      [-0.078, -0.036],
-      [-0.47, -0.03],
-      ['q', -0.545, -0.032, -0.568, -0.07],
-      ['q', -0.545, -0.12, -0.44, -0.12],
-      ['q', -0.25, -0.106, -0.09, -0.088],
-      [-0.078, -0.08],
+      [-0.074, -0.038, -0.079],
+      [-0.128, -0.038, -0.092],
+      [-0.31, -0.032, -0.103],
+      [-0.46, -0.022, -0.123],
+      [-0.511, -0.027, -0.119, 0.93],
+      [-0.548, -0.044, -0.101, 0.72],
+      [-0.566, -0.064, -0.08, 0.38],
+      [-0.569, -0.071, -0.072, 0.1],
     ],
-    { thickness: 0.008 },
+    0.009,
   );
-  group.add(box(0.0095, 0.005, 0.3, DARK, 0, -0.046, -0.26));
+  group.add(box(0.01, 0.005, 0.278, slate, 0, -0.052, -0.31));
   return meleeResult(group, height, -0.6, new THREE.Vector3(0.16, -0.12, -0.32));
 }
 
@@ -1887,6 +2012,22 @@ function buildAxe(height = true) {
     ),
   );
   group.add(box(0.036, 0.05, 0.082, DARK, 0, -0.06, -0.43));
+  group.add(
+    plate(
+      CHROME,
+      0.021,
+      [
+        [-0.34, 0.07],
+        ['q', -0.43, 0.125, -0.525, 0.078],
+        [-0.514, 0.056],
+        ['q', -0.429, 0.092, -0.351, 0.048],
+      ],
+      { bevel: 0.002 },
+    ),
+  );
+  inset(group, 0.018, -0.431, 0.014, 0.087, 0.031, GUNMETAL, 3);
+  for (const z of [-0.38, -0.36, 0.085])
+    group.add(box(0.033, 0.036, 0.008, brassTrim, 0, -0.06, z));
   if (height) {
     meleeHands(group, 0.01);
   }
@@ -1922,11 +2063,19 @@ function buildKarambit(height = true) {
   group.add(ring);
   group.add(box(0.03, 0.05, 0.01, DARK, 0, -0.062, -0.058));
   blade(group, [
-    [-0.058, -0.04],
-    ['q', -0.135, -0.04, -0.188, 0.036],
-    ['q', -0.172, -0.088, -0.058, -0.086],
+    [-0.055, -0.041, -0.084],
+    [-0.096, -0.035, -0.084],
+    [-0.132, -0.024, -0.07],
+    [-0.159, -0.006, -0.049, 0.89],
+    [-0.178, 0.013, -0.022, 0.62],
+    [-0.19, 0.033, 0.012, 0.4],
+    [-0.194, 0.045, 0.044, 0.05],
   ]);
-  group.add(box(0.0085, 0.005, 0.05, DARK, 0, -0.056, -0.1, 0.35));
+  const trim = new THREE.Mesh(new THREE.TorusGeometry(0.0165, 0.0018, 6, 24), brassTrim);
+  trim.rotation.y = Math.PI / 2;
+  trim.position.copy(ring.position);
+  group.add(trim);
+  inset(group, 0.026, 0, -0.059, 0.095, 0.027, GUNMETAL, 5);
   return meleeResult(group, height, -0.18);
 }
 
@@ -1944,8 +2093,15 @@ function buildButterfly(height = true) {
     [start + 0.022, -0.066],
     [start, -0.066],
   ];
+  const hinge = new THREE.Group();
+  hinge.position.set(0, -0.06, -0.056);
+  const swinging = new THREE.Group();
+  swinging.position.copy(hinge.position).negate();
+  hinge.add(swinging);
+  knife.add(hinge);
   for (const side of [-1, 1]) {
-    knife.add(
+    const handle = side === 1 ? swinging : knife;
+    handle.add(
       plate(
         METAL,
         0.011,
@@ -1961,21 +2117,30 @@ function buildButterfly(height = true) {
     );
   }
   knife.add(box(0.034, 0.012, 0.012, DARK, 0, -0.06, -0.056));
-  knife.add(box(0.03, 0.03, 0.008, DARK, 0, -0.06, 0.066));
+  for (const [side, parent] of [
+    [-1, knife],
+    [1, swinging],
+  ])
+    parent.add(box(0.013, 0.028, 0.008, DARK, side * 0.01, -0.06, 0.066));
   blade(
     knife,
     [
-      [-0.058, -0.046],
-      [-0.19, -0.046],
-      ['q', -0.225, -0.05, -0.248, -0.064],
-      ['q', -0.21, -0.077, -0.16, -0.077],
-      [-0.058, -0.074],
+      [-0.056, -0.047, -0.073],
+      [-0.092, -0.043, -0.074],
+      [-0.157, -0.041, -0.079],
+      [-0.198, -0.046, -0.078, 0.88],
+      [-0.229, -0.055, -0.071, 0.58],
+      [-0.249, -0.063, -0.064, 0.08],
     ],
-    { thickness: 0.006 },
+    0.006,
   );
+  const pivot = cyl(0.006, 0.037, brassTrim, 0, -0.06, -0.056);
+  pivot.rotation.set(0, Math.PI / 2, 0);
+  knife.add(pivot);
   group.add(spin);
   const result = meleeResult(group, height, -0.26);
   result.spin = spin;
+  result.hinge = hinge;
   return result;
 }
 
@@ -1988,13 +2153,14 @@ function buildBayonet(height = true) {
   ring.position.set(0, -0.02, -0.072);
   group.add(ring);
   blade(group, [
-    [-0.079, -0.046],
-    [-0.27, -0.046],
-    ['q', -0.32, -0.05, -0.348, -0.063],
-    ['q', -0.31, -0.079, -0.27, -0.08],
-    [-0.079, -0.08],
+    [-0.076, -0.043, -0.082],
+    [-0.116, -0.042, -0.084],
+    [-0.247, -0.042, -0.084],
+    [-0.298, -0.046, -0.08, 0.83],
+    [-0.325, -0.053, -0.073, 0.61],
+    [-0.354, -0.062, -0.063, 0.08],
   ]);
-  group.add(box(0.0085, 0.007, 0.16, DARK, 0, -0.058, -0.175));
+  group.add(box(0.008, 0.004, 0.173, slate, 0, -0.059, -0.193));
   return meleeResult(group, height, -0.37, new THREE.Vector3(0.16, -0.14, -0.32));
 }
 
@@ -2003,27 +2169,26 @@ function buildM9(height = true) {
   const group = new THREE.Group();
   knifeHandle(group, { length: 0.13, material: BLACK });
   guard(group, -0.073, -0.026, -0.1, 0.036);
-  const spine = [
-    [-0.08, -0.04],
-    [-0.1, -0.04],
+  const sections = [
+    [-0.078, -0.039, -0.083],
+    [-0.094, -0.039, -0.095],
   ];
-  for (let index = 0; index < 6; index++) {
-    const start = -0.1 - index * 0.02;
-    spine.push([start - 0.006, -0.032], [start - 0.02, -0.04]);
+  for (let i = 0; i < 7; i++) {
+    const z = -0.098 - i * 0.018;
+    sections.push([z, -0.04, -0.095], [z - 0.008, -0.033, -0.095]);
   }
   blade(
     group,
     [
-      ...spine,
-      [-0.235, -0.04],
-      ['q', -0.278, -0.046, -0.328, -0.069],
-      ['q', -0.29, -0.094, -0.24, -0.095],
-      [-0.095, -0.095],
-      [-0.08, -0.086],
+      ...sections,
+      [-0.235, -0.038, -0.095],
+      [-0.263, -0.052, -0.092, 0.91],
+      [-0.306, -0.061, -0.081, 0.48],
+      [-0.333, -0.064, -0.065, 0.08],
     ],
-    { thickness: 0.009 },
+    0.009,
   );
-  group.add(box(0.0105, 0.006, 0.11, DARK, 0, -0.058, -0.16));
+  group.add(box(0.01, 0.005, 0.119, slate, 0, -0.057, -0.168));
   return meleeResult(group, height, -0.36, new THREE.Vector3(0.16, -0.14, -0.32));
 }
 
@@ -2039,17 +2204,13 @@ function buildKatana(height = true) {
   group.add(box(0.034, 0.04, 0.016, DARK, 0, -0.06, 0.135));
   group.add(cyl(0.04, 0.008, DARK, 0, -0.06, -0.095));
   group.add(box(0.034, 0.044, 0.02, mat(0xb08a3a, 0.4, 0.7), 0, -0.058, -0.108));
-  blade(
-    group,
-    [
-      [-0.105, -0.044],
-      ['q', -0.45, -0.052, -0.735, -0.03],
-      [-0.754, -0.026],
-      ['q', -0.742, -0.046, -0.7, -0.056],
-      ['q', -0.42, -0.088, -0.105, -0.078],
-    ],
-    { thickness: 0.0065 },
-  );
+  const curve = Array.from({ length: 17 }, (_, i) => {
+    const t = i / 16;
+    const y = -0.043 - 0.016 * t + 0.031 * t * t;
+    return [-0.109 - 0.593 * t, y, y - 0.034 + 0.006 * t, 1 - 0.2 * t];
+  });
+  blade(group, [...curve, [-0.731, -0.026, -0.047, 0.62], [-0.755, -0.023, -0.024, 0.08]], 0.0065);
+  group.add(cyl(0.041, 0.003, brassTrim, 0, -0.06, -0.098));
   const result = meleeResult(group, false, -0.75, new THREE.Vector3(0.17, -0.13, -0.34));
   if (height) {
     const grip = (positionZ) => {
@@ -2176,7 +2337,13 @@ function buildSlide({ length, material, height = 0.034, width = 0.031, slideCut 
   const topY = 0.008 + height / 2;
   if (slideCut) {
     const rearLength = length * 0.56;
-    slide.add(box(width, height, rearLength, material, 0, 0.008, SLIDE_BACK_Z - rearLength / 2));
+    slide.add(
+      shell(material, [
+        [SLIDE_BACK_Z - rearLength, width, 0.008 - height / 2, topY],
+        [SLIDE_BACK_Z - 0.008, width, 0.008 - height / 2, topY],
+        [SLIDE_BACK_Z, width * 0.78, 0.012 - height / 2, topY - 0.005],
+      ]),
+    );
     const frontLength = length - rearLength;
     const frontCenterZ = frontZ + frontLength / 2;
     for (const side of [-1, 1]) {
@@ -2187,26 +2354,16 @@ function buildSlide({ length, material, height = 0.034, width = 0.031, slideCut 
     slide.add(box(width, 0.012, 0.014, material, 0, topY - 0.006, frontZ + 0.007));
     slide.add(cyl(0.0085, frontLength, DARK, 0, 0.008, frontCenterZ));
   } else {
-    // Slide outline with the bevelled nose and the stepped rear.
     const low = 0.008 - height / 2;
-    {
-      slide.add(
-        plate(
-          material,
-          width,
-          [
-            [SLIDE_BACK_Z, low],
-            [SLIDE_BACK_Z, topY - 0.005],
-            [SLIDE_BACK_Z - 0.006, topY],
-            [frontZ + 0.01, topY],
-            [frontZ, topY - 0.008],
-            [frontZ, low + 0.006],
-            [frontZ + 0.006, low],
-          ],
-          { bevel: 0.005 },
-        ),
-      );
-    }
+    slide.add(
+      shell(material, [
+        [frontZ, width * 0.74, low + 0.005, topY - 0.005],
+        [frontZ + 0.012, width, low, topY, 0.53],
+        [SLIDE_BACK_Z - 0.068, width, low, topY, 0.55],
+        [SLIDE_BACK_Z - 0.007, width, low, topY, 0.78],
+        [SLIDE_BACK_Z, width * 0.83, low + 0.003, topY - 0.006],
+      ]),
+    );
     slide.add(
       box(0.014, 0.004, 0.034, BARREL_STEEL, 0.004, topY - 0.0005, SLIDE_BACK_Z - length * 0.42),
     );
@@ -2276,7 +2433,15 @@ function pistolLike(config, height) {
     pistol.add(slide);
     const frameFrontZ = frontZ + length * 0.1;
     const frameLength = SLIDE_BACK_Z - 0.006 - frameFrontZ;
-    pistol.add(box(0.029, 0.022, frameLength, frameMat, 0, -0.019, frameFrontZ + frameLength / 2));
+    pistol.add(
+      shell(frameMat, [
+        [frameFrontZ, 0.026, -0.027, -0.008],
+        [frameFrontZ + 0.016, 0.03, -0.031, -0.008],
+        [frameFrontZ + frameLength * 0.76, 0.032, -0.03, -0.008],
+        [SLIDE_BACK_Z, 0.027, -0.024, -0.008],
+      ]),
+    );
+    inset(pistol, 0.031, -0.032, -0.019, 0.043, 0.013, DARK, 2);
     pistol.add(box(0.012, 0.008, 0.008, DARK, 0.016, -0.014, -0.012));
     pistol.add(box(0.006, 0.008, 0.022, DARK, -0.016, -0.012, 0.012));
     if (config.rail) {
@@ -2342,6 +2507,18 @@ function pistolLike(config, height) {
     mags,
     reloadHand,
     slides,
+    sockets: {
+      pistol: true,
+      sightParents: slides,
+      sight: [
+        0.008 + (config.slideHeight ?? 0.034) / 2,
+        -0.055,
+        0.026,
+        SLIDE_BACK_Z - length + 0.014,
+        0.008 + (config.slideHeight ?? 0.034) / 2,
+      ],
+      side: [0.014, -0.019, SLIDE_BACK_Z - length * 0.9 + 0.031],
+    },
     ...(config.dual
       ? {
           leftGrip: new THREE.Vector3(-0.24, -0.1, 0.03),
@@ -2361,7 +2538,15 @@ function buildPistol(height = true) {
 
 function buildTec9(height = true) {
   const group = new THREE.Group();
-  group.add(box(0.032, 0.044, 0.15, GUNMETAL, 0, 0.002, -0.045));
+  group.add(
+    shell(GUNMETAL, [
+      [-0.12, 0.031, -0.016, 0.02],
+      [-0.106, 0.036, -0.021, 0.024],
+      [0.022, 0.036, -0.021, 0.024],
+      [0.031, 0.03, -0.015, 0.019],
+    ]),
+  );
+  inset(group, 0.036, -0.05, -0.005, 0.091, 0.019, METAL);
   const bolt = new THREE.Group();
   bolt.add(cyl(0.005, 0.014, DARK, -0.022, 0.014, -0.06));
   bolt.children[0].rotation.set(0, 0, Math.PI / 2);
@@ -2377,8 +2562,8 @@ function buildTec9(height = true) {
   }
   group.add(cyl(0.0065, 0.012, DARK, 0, 0.004, -0.211));
   group.add(cyl(0.004, 0.014, BLACK, 0, 0.004, -0.212));
-  group.add(box(0.005, 0.009, 0.006, DARK, 0, 0.024, -0.198));
-  group.add(box(0.02, 0.01, 0.008, DARK, 0, 0.028, 0.022));
+  group.add(sight(box(0.005, 0.009, 0.006, DARK, 0, 0.024, -0.198)));
+  group.add(sight(box(0.02, 0.01, 0.008, DARK, 0, 0.028, 0.022)));
   const tecMag = new THREE.Group();
   tecMag.userData.dir = new THREE.Vector3(0, -1, 0);
   tecMag.userData.bottom = new THREE.Vector3(0, -0.14, -0.082);
@@ -2409,19 +2594,14 @@ function buildDeagle(height = true) {
   const group = new THREE.Group();
   // The fixed barrel block with its ribbed top, which is what makes the silhouette.
   group.add(
-    plate(
-      CHROME,
-      0.038,
-      [
-        [-0.108, 0.046],
-        [-0.108, -0.01],
-        [-0.214, -0.01],
-        [-0.228, 0.006],
-        [-0.228, 0.046],
-      ],
-      { bevel: 0.009 },
-    ),
+    shell(CHROME, [
+      [-0.229, 0.03, 0.004, 0.042],
+      [-0.214, 0.04, -0.011, 0.047],
+      [-0.141, 0.04, -0.011, 0.047],
+      [-0.105, 0.038, -0.011, 0.044],
+    ]),
   );
+  inset(group, 0.04, -0.165, 0.012, 0.079, 0.022, GUNMETAL);
   group.add(box(0.016, 0.007, 0.2, DARK, 0, 0.05, -0.125));
   group.add(
     mergedBoxes(
@@ -2430,7 +2610,7 @@ function buildDeagle(height = true) {
     ),
   );
   group.add(cyl(0.0085, 0.008, BLACK, 0, 0.016, -0.228));
-  group.add(box(0.005, 0.012, 0.006, DARK, 0, 0.058, -0.218));
+  group.add(sight(box(0.005, 0.012, 0.006, DARK, 0, 0.058, -0.218)));
   const slide = new THREE.Group();
   slide.add(
     plate(
@@ -2492,6 +2672,39 @@ function buildDeagle(height = true) {
   };
 }
 
+export function buildLauncher(addHands) {
+  const group = new THREE.Group();
+  group.add(cyl(0.032, 0.95, GREEN, 0, 0.03, -0.12));
+  group.add(tube(0.032, 0.052, 0.128, DARK, 0, 0.03, 0.295));
+  group.add(cyl(0.043, 0.194, WOOD, 0, 0.03, 0.085));
+  for (const z of [-0.529, -0.284, -0.022, 0.183, 0.348]) {
+    group.add(cyl(z === 0.348 ? 0.054 : 0.044, 0.016, BLACK, 0, 0.03, z));
+  }
+  group.add(tube(0.056, 0.03, 0.116, GREEN, 0, 0.03, -0.595));
+  group.add(tube(0.034, 0.056, 0.137, GREEN_STOCK, 0, 0.03, -0.721));
+  group.add(tube(0.006, 0.034, 0.11, DARK, 0, 0.03, -0.844));
+  group.add(cyl(0.056, 0.009, brassTrim, 0, 0.03, -0.654));
+  group.add(
+    shell(DARK, [
+      [-0.237, 0.03, -0.026, 0.016],
+      [-0.223, 0.042, -0.037, 0.021],
+      [0.032, 0.042, -0.037, 0.021],
+      [0.056, 0.028, -0.018, 0.014],
+    ]),
+  );
+  inset(group, 0.042, -0.092, -0.017, 0.142, 0.024, slate);
+  for (const z of [0.02, -0.2]) group.add(box(0.034, 0.111, 0.04, BLACK, 0, -0.067, z, -0.14));
+  group.add(box(0.024, 0.059, 0.062, DARK, -0.034, 0.073, -0.113));
+  if (addHands) addHands(group, true, -0.2);
+  return compactGun({
+    group,
+    launcher: true,
+    muzzle: new THREE.Vector3(0, 0.03, -0.9),
+    base: new THREE.Vector3(0.18, -0.16, -0.36),
+    support: -0.2,
+  });
+}
+
 export function buildC4(height = true) {
   const group = new THREE.Group();
   const CLAY = mat(0xb9a57a, 0.85, 0);
@@ -2503,6 +2716,16 @@ export function buildC4(height = true) {
   group.add(box(0.17, 0.05, 0.03, TAPE, 0, 0, -0.22));
   group.add(box(0.11, 0.025, 0.13, BLACK, 0, 0.034, -0.13));
   group.add(box(0.08, 0.004, 0.035, mat(0x7dbb6a, 0.4, 0), 0, 0.048, -0.09));
+  group.add(
+    shell(DARK, [
+      [-0.222, 0.111, 0.022, 0.035],
+      [-0.21, 0.126, 0.022, 0.045],
+      [-0.053, 0.126, 0.022, 0.045],
+      [-0.042, 0.105, 0.022, 0.033],
+    ]),
+  );
+  for (let i = 0; i < 4; i++)
+    group.add(box(0.012, 0.002, 0.02, GUNMETAL, -0.028 + i * 0.018, 0.051, -0.09));
   const keys = [];
   const KEY = mat(0x8c8f94, 0.5, 0.3);
   for (let row = 0; row < 3; row++) {
@@ -2624,7 +2847,17 @@ function buildHe(height = true) {
     height,
     (group) => {
       const shell = mat(0x47562f, 0.72, 0.15);
-      const body = new THREE.Mesh(new THREE.SphereGeometry(0.036, 20, 14), shell);
+      const profile = [
+        [0, -0.036],
+        [0.021, -0.032],
+        [0.032, -0.021],
+        [0.036, -0.008],
+        [0.035, 0.009],
+        [0.029, 0.023],
+        [0.017, 0.034],
+        [0, 0.035],
+      ].map(([r, y]) => new THREE.Vector2(r, y));
+      const body = new THREE.Mesh(new THREE.LatheGeometry(profile, fine ? 20 : 10), shell);
       body.scale.set(1, 1.08, 1);
       body.position.set(0, -0.02, -0.06);
       group.add(body);
@@ -2652,7 +2885,23 @@ function buildSmokeNade(height = true) {
         mesh.position.set(0, positionY, -0.06);
         group.add(mesh);
       };
-      upright(0.03, 0.11, mat(0x7b8086, 0.5, 0.4), 0);
+      const wrap = new THREE.Mesh(
+        new THREE.LatheGeometry(
+          [
+            [0, -0.055],
+            [0.029, -0.055],
+            [0.03, -0.047],
+            [0.03, 0.043],
+            [0.027, 0.056],
+            [0.016, 0.061],
+            [0, 0.061],
+          ].map(([r, y]) => new THREE.Vector2(r, y)),
+          fine ? 24 : 10,
+        ),
+        slate,
+      );
+      wrap.position.z = -0.06;
+      group.add(wrap);
       upright(0.0315, 0.007, DARK, 0.053);
       upright(0.0315, 0.007, DARK, -0.053);
       upright(0.0305, 0.022, mat(0xd8d8d8, 0.6, 0), 0.018);
@@ -2756,6 +3005,7 @@ function compactGun(built) {
     ...(built.slides ?? []),
     ...(built.mags ?? []),
     built.reloadHand,
+    built.stockSupport,
     built.boltHandle,
     ...(built.pistols ?? []),
     ...(built.keys ?? []),
@@ -2771,6 +3021,7 @@ function compactGun(built) {
     built.arm2,
     built.leftHand,
     built.spin,
+    built.hinge,
   ].filter(Boolean);
   const skip = new Set(animated);
   compactGroup(built.group, skip);
@@ -2781,6 +3032,32 @@ function compactGun(built) {
   }
   return built;
 }
+
+// [deck Y, optic Z, rear Z, front Z, front Y], [side X,Y,Z], [underside Y,Z].
+const SPECIAL_MOUNTS = {
+  awp: {
+    sight: [0.065, -0.113, 0.03, -0.53, 0.02],
+    side: [0.025, 0, -0.51],
+    lower: [-0.03, -0.49],
+  },
+  aug: {
+    sight: [0.108, -0.07, -0.01, -0.14, 0.108],
+    side: [0.025, 0.012, -0.164],
+    lower: [-0.029, -0.18],
+  },
+  p90: {
+    sight: [0.111, -0.125, -0.08, -0.176, 0.111],
+    side: [0.027, 0.0, -0.16],
+    lower: [-0.071, -0.166],
+  },
+  tec9: { pistol: true, sight: [0.024, -0.05, 0.022, -0.198, 0.02], side: [0.015, 0.004, -0.161] },
+  deagle: {
+    pistol: true,
+    sight: [0.04, -0.05, 0.029, -0.218, 0.054],
+    side: [0.019, 0.006, -0.156],
+  },
+  r8: { pistol: true, sight: [0.054, -0.05, 0.016, -0.295, 0.045], side: [0.012, 0.002, -0.238] },
+};
 
 const RAW_BUILDERS = {
   rifle: buildRifle,
@@ -3071,6 +3348,8 @@ export const BUILDERS = Object.fromEntries(
         if (tactical && built.nade) {
           styleThrowable(built, id);
         }
+        const sockets = built.sockets ?? SPECIAL_MOUNTS[id];
+        if (sockets) registerMounts(built, id, sockets);
         return compactGun(built);
       } finally {
         fine = true;

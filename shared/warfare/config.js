@@ -760,12 +760,15 @@ export const encodeGear = (kit) =>
     OPTICS.findIndex((value) => value.id === kit.primary?.optic),
     UNIFORMS.indexOf(kit.uniform),
     kit.items?.nvg ? 1 : 0,
-    kit.primary?.muzzle === 'suppressor' ? 1 : 0,
+    ATTACH.muzzle.findIndex((entry) => entry.id === kit.primary?.muzzle),
     kit.launcher ? 1 : 0,
-    kit.primary?.rail === 'light' ? 1 : 0,
+    ATTACH.rail.findIndex((entry) => entry.id === kit.primary?.rail),
     ATTACH.grip.findIndex((grip) => grip.id === kit.primary?.grip),
     CLASS_IDS.indexOf(kit.cls),
     kit.ghillie ? 1 : 0,
+    // Keep the original twelve slots readable by old clients.
+    ATTACH.rail.findIndex((entry) => entry.id === kit.secondary?.rail),
+    ATTACH.mag.findIndex((entry) => entry.id === kit.primary?.mag),
   ]
     .map((count) => Math.max(0, count))
     .join('');
@@ -779,6 +782,10 @@ export function decodeGear(code) {
     optic: at(3, OPTICS).id,
     uniform: UNIFORMS[Number(slots[4])] || 'forest',
     nvg: slots[5] === '1',
+    muzzle: at(6, ATTACH.muzzle).id,
+    rail: at(8, ATTACH.rail).id,
+    secondaryRail: at(12, ATTACH.rail).id,
+    mag: at(13, ATTACH.mag).id,
     suppressor: slots[6] === '1',
     launcher: slots[7] === '1',
     light: slots[8] === '1',

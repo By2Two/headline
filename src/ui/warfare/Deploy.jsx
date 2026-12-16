@@ -172,7 +172,7 @@ function WeaponPreview({ kit }) {
     const built = build(false, true);
     const group = built.group;
     const optic = builtInOptic(weapon, kit.primary.optic) || kit.primary.optic;
-    attachOptic(group, optic, { muzzleZ: built.muzzle.z, builtIn: !!builtInOptic(weapon) });
+    attachOptic(group, optic);
     attachGear(group, kit.primary, built.muzzle.clone());
     group.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(group);

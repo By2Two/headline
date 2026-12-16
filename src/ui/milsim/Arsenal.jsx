@@ -97,12 +97,8 @@ function CharPreview({ kit, look = DEFAULT_LOOK }) {
     state.rig.setWeapon(kit.primary.id);
     const weapon = mw(kit.primary.id);
     if (state.rig.weapon && weapon) {
-      const muzzleZ = state.rig.muzzle ? state.rig.muzzle.z : -0.6;
-      attachOptic(state.rig.weapon, builtInOptic(weapon, kit.primary.optic) || kit.primary.optic, {
-        muzzleZ: muzzleZ,
-        builtIn: !!builtInOptic(weapon),
-      });
-      attachGear(state.rig.weapon, kit.primary, new THREE.Vector3(0, 0.012, muzzleZ));
+      attachOptic(state.rig.weapon, builtInOptic(weapon, kit.primary.optic) || kit.primary.optic);
+      state.rig.muzzle = attachGear(state.rig.weapon, kit.primary, state.rig.built.muzzle);
     }
   }, [JSON.stringify(kit), JSON.stringify(look)]);
   const down = (event) => {

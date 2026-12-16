@@ -3587,6 +3587,7 @@ export function enterVehicle(room, player, message) {
   player.prone = false;
   if (seat === 0) {
     vehicle.driver = player.id;
+    vehicle.botFly = null;
     vehicle.botDrive = null;
     vehicle.handoverAt = api.now();
   }
@@ -3626,6 +3627,7 @@ function switchSeat(room, player, seat, now = false) {
   player.seat = seat;
   if (seat === 0) {
     vehicle.driver = player.id;
+    vehicle.botFly = null;
     vehicle.handoverAt = api.now();
   }
   api.send(player, { t: 'vin', id: vehicle.id, s: seat });
@@ -3648,6 +3650,7 @@ export function leaveVehicle(room, player, silent = false) {
     vehicle.driver = 0;
     vehicle.loading = null;
     vehicle.rest = false;
+    vehicle.botFly = null;
     vehicle.botDrive = null;
   }
   if (!vehicle.seats.some((positionX) => positionX)) {
@@ -3785,6 +3788,12 @@ function handleVehState(room, player, message, now) {
     last: now,
     onGround: positionY <= heightAt(positionX, positionZ) + 0.3,
   });
+  if (definition.kind === 'heli' && message.s.length >= 16) {
+    const angularRate = (index) => Math.max(-4, Math.min(4, message.s[index]));
+    vehicle.pitchRate = angularRate(13);
+    vehicle.rollRate = angularRate(14);
+    vehicle.yawRate = angularRate(15);
+  }
   if (Number.isInteger(message.g)) {
     vehicle.gear = Math.max(-1, Math.min(4, message.g));
   }
@@ -3818,6 +3827,9 @@ const vehState = (vehicle) =>
     vehicle.steer,
     vehicle.rotor,
     vehicle.coll,
+    ...(VEHICLES[vehicle.type].kind === 'heli'
+      ? [vehicle.pitchRate || 0, vehicle.rollRate || 0, vehicle.yawRate || 0]
+      : []),
   ].map(roundToThreeDecimals);
 
 function tickVehicles(room, now) {
@@ -3968,6 +3980,7 @@ function tickVehicles(room, now) {
         }
       } else {
         const input = vehicle.botInput || { thr: 0, steer: 0, brake: true };
+        if (input.gear === -1) vehicle.gear = -1;
         if (input.thr) {
           vehicle.engine = 2;
         }
@@ -4998,6 +5011,15 @@ export function milTick(room, now) {
         : [100, 100, 100, 100]),
       vehicle.flipped | 0,
       vehicle.burning ? 1 : 0,
+      ...(VEHICLES[vehicle.type].kind === 'heli'
+        ? [
+            toHundredths(vehicle.vx),
+            toHundredths(vehicle.vy),
+            toHundredths(vehicle.vz),
+            toHundredths(vehicle.coll),
+            vehicle.seats.slice(1).filter(Boolean).length,
+          ]
+        : []),
     ]);
   }
   const end =

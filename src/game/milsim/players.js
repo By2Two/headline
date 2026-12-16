@@ -168,42 +168,29 @@ export class MilRemotePlayer extends RemotePlayer {
         pitch: prone ? Math.min(1.3, (state.pitch || 0) + 1.25) : state.pitch,
       },
       deltaTime,
+      MW,
+      MIL_BUILDERS,
     );
-    const thickness = MW[state.w];
-    const optic =
-      thickness?.slot === 'primary' ? builtInOptic(thickness, gear.optic) || gear.optic : 'iron';
-    const key = `${state.w}|${optic}|${gear.suppressor}|${gear.light}|${gear.grip}`;
+    const weapon = MW[state.w];
+    const primary = weapon?.slot === 'primary';
+    const optic = primary ? builtInOptic(weapon, gear.optic) || gear.optic : 'iron';
+    const key = `${state.w}|${extra[3]}`;
     if (
-      this.opticKey !== key &&
+      (primary || weapon?.slot === 'secondary') &&
       this.rig.weapon &&
-      thickness &&
-      !thickness.melee &&
-      !thickness.grenade &&
-      !thickness.item
+      (this.opticKey !== key || this.decoratedWeapon !== this.rig.weapon)
     ) {
       this.opticKey = key;
-      const muzzleZ = this.rig.muzzle ? this.rig.muzzle.z : -0.6;
-      attachOptic(this.rig.weapon, optic, {
-        muzzleZ: muzzleZ,
-        pistol: thickness.slot === 'secondary',
-        builtIn: !!builtInOptic(thickness) || thickness.class === 'launcher',
-      });
-      if (thickness.slot === 'primary') {
-        const tip = attachGear(
-          this.rig.weapon,
-          {
-            muzzle: gear.suppressor ? 'suppressor' : 'none',
-            rail: gear.light ? 'light' : 'none',
-            grip: gear.grip,
-          },
-          this.rig.muzzle || new THREE.Vector3(0, 0.012, muzzleZ),
-        );
-        this.rig.muzzle = tip;
-      }
+      this.decoratedWeapon = this.rig.weapon;
+      attachOptic(this.rig.weapon, optic);
+      this.rig.muzzle = attachGear(
+        this.rig.weapon,
+        primary ? gear : { rail: gear.secondaryRail },
+        this.rig.built.muzzle,
+      );
     }
-    this.back.visible = gear.launcher && thickness?.id !== 'rpg' && !this.rig.dead;
-    this.shovelBack.visible =
-      gear.cls === 'engineer' && thickness?.id !== 'shovel' && !this.rig.dead;
+    this.back.visible = gear.launcher && weapon?.id !== 'rpg' && !this.rig.dead;
+    this.shovelBack.visible = gear.cls === 'engineer' && weapon?.id !== 'shovel' && !this.rig.dead;
     this.leanS +=
       ((state.a && !prone && !downed ? extra[0] : 0) - this.leanS) * Math.min(1, deltaTime * 10);
     this.proneS += ((prone ? 1 : 0) - this.proneS) * Math.min(1, deltaTime * 6);

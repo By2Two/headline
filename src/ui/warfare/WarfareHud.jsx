@@ -488,8 +488,14 @@ function VehHud({ v: vehicle }) {
             COLL <b>{vehicle.coll}%</b>
           </span>
           <span>
-            ROTOR <b>{vehicle.rotor}%</b>
+            RPM <b>{vehicle.rpm}</b>
           </span>
+          {vehicle.driver && (
+            <span style={{ gridColumn: '1 / -1' }}>
+              Z · Auto-hover <b>{vehicle.autoHover ? 'ON' : 'OFF'}</b> · Rotor{' '}
+              <b>{vehicle.rotor}%</b> · <b>{vehicle.loadFactor} G</b>
+            </span>
+          )}
         </div>
       )}
       {(vehicle.cargo ?? null) !== null && (

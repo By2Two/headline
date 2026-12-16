@@ -5,7 +5,6 @@ import { perceive, senseOf, friendInLine, initSense } from './botsense.js';
 
 const wrap = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle));
 const clamp = (value, minimum, maximum) => Math.max(minimum, Math.min(maximum, value));
-const HOVER = 1 / 1.75;
 
 function flatAt(positionX, positionZ, radius) {
   const centerHeight = heightAt(positionX, positionZ);
@@ -31,7 +30,14 @@ function clearAt(world, positionX, positionZ, radius) {
     [],
   );
   for (const bot of list) {
-    if (bot.mat === 'edge') {
+    // The spatial grid returns whole cells, including obstacles outside the pad.
+    if (
+      bot.mat === 'edge' ||
+      bot.max[0] < positionX - radius ||
+      bot.min[0] > positionX + radius ||
+      bot.max[2] < positionZ - radius ||
+      bot.min[2] > positionZ + radius
+    ) {
       continue;
     }
     if (bot.max[1] < heightAt((bot.min[0] + bot.max[0]) / 2, (bot.min[2] + bot.max[2]) / 2) + 0.6) {
@@ -47,16 +53,21 @@ export function pickLZ(room, team, sectorId) {
   const toEnemy = Math.atan2(enemyBase.z - sector.z, enemyBase.x - sector.x);
   let best = null;
   let bestS = -Infinity;
-  for (let sampleIndex = 0; sampleIndex < 28; sampleIndex++) {
+  for (let sampleIndex = 0; sampleIndex < 48; sampleIndex++) {
     const side = sampleIndex % 2 ? 1 : -1;
     const angle =
       toEnemy +
       side * (Math.PI / 2 + (Math.random() - 0.5) * 1.2) +
-      (sampleIndex > 20 ? Math.PI : 0);
+      (sampleIndex > 24 ? Math.PI : 0);
     const radius = sector.r + 110 + Math.random() * 120;
     const positionX = clamp(sector.x + Math.cos(angle) * radius, -HALF + 60, HALF - 60);
     const positionZ = clamp(sector.z + Math.sin(angle) * radius, -HALF + 60, HALF - 60);
-    if (waterDepth(positionX, positionZ) > 0.1) {
+    if (
+      waterDepth(positionX, positionZ) > 0.1 ||
+      [...room.mil.vehicles.values()].some(
+        (v) => v.alive && Math.hypot(v.x - positionX, v.z - positionZ) < 16,
+      )
+    ) {
       continue;
     }
     const flat = flatAt(positionX, positionZ, 10);
@@ -76,45 +87,6 @@ export function pickLZ(room, team, sectorId) {
     }
   }
   return best;
-}
-
-export function flyTo(vehicle, target, deltaTime) {
-  const ground = heightAt(vehicle.x, vehicle.z);
-  const deltaX = target.x - vehicle.x;
-  const deltaZ = target.z - vehicle.z;
-  const distance = Math.hypot(deltaX, deltaZ);
-  const forwardX = -Math.sin(vehicle.yaw);
-  const forwardZ = -Math.cos(vehicle.yaw);
-  const forward = vehicle.vx * forwardX + vehicle.vz * forwardZ;
-  const lateralSpeed = vehicle.vx * -forwardZ + vehicle.vz * forwardX;
-  const ahead = Math.max(
-    ground,
-    heightAt(vehicle.x + forwardX * 60, vehicle.z + forwardZ * 60),
-    heightAt(vehicle.x + forwardX * 120, vehicle.z + forwardZ * 120),
-  );
-  let targetY;
-  let wantSpeed;
-  if (target.land && distance < 30) {
-    wantSpeed = Math.min(5, distance * 0.35);
-    targetY = ground + (distance < 7 && Math.hypot(vehicle.vx, vehicle.vz) < 2.5 ? -2 : 8);
-  } else {
-    wantSpeed = Math.min(
-      target.speed ?? 42,
-      Math.max(3, (distance - (target.land ? 18 : 0)) * 0.22),
-    );
-    targetY =
-      Math.max(ground, ahead - 10) +
-      (target.alt ?? 70) * (target.land ? clamp(distance / 250, 0.25, 1) : 1);
-  }
-  const wantColl = clamp(HOVER + (targetY - vehicle.y) * 0.035 - vehicle.vy * 0.07, 0.05, 1);
-  const collective = clamp((wantColl - vehicle.coll) * 6, -1, 1);
-  const wantYaw =
-    distance > 25 || (target.face ?? null) === null ? Math.atan2(-deltaX, -deltaZ) : target.face;
-  const yaw = clamp(wrap(wantYaw - vehicle.yaw) * 1.6, -1, 1);
-  const aligned = Math.abs(wrap(Math.atan2(-deltaX, -deltaZ) - vehicle.yaw)) < 0.5 || distance < 25;
-  const pitch = clamp(((aligned ? wantSpeed : 0) - forward) * 0.09, -1, 1);
-  const roll = clamp(-lateralSpeed * 0.12, -0.8, 0.8);
-  return { engine: true, coll: collective, yaw, pitch, roll, dist: distance };
 }
 
 export const heliportOf = (team) =>

@@ -75,11 +75,7 @@ export class MilsimViewmodel extends Viewmodel {
       return;
     }
     this.opticOf[index] = want;
-    this.sights[index] = attachOptic(gun.group, want, {
-      muzzleZ: this.baseMuzzle[index].z,
-      pistol: weapon.slot === 'secondary',
-      builtIn: !!built || weapon.class === 'launcher',
-    });
+    this.sights[index] = attachOptic(gun.group, want);
   }
 
   setAttach(index, attack) {
@@ -93,9 +89,7 @@ export class MilsimViewmodel extends Viewmodel {
       return;
     }
     this.attOf[index] = key;
-    gun.muzzle = attachGear(gun.group, attack, this.baseMuzzle[index], {
-      pistol: weapon.slot === 'secondary',
-    });
+    gun.muzzle = attachGear(gun.group, attack, this.baseMuzzle[index]);
     if (index === this.cur) {
       this.flash.position.copy(gun.muzzle);
     }

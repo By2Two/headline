@@ -5,6 +5,7 @@ import { outfitOf, skinOf, DEFAULT_LOOK } from '../../shared/look.js';
 import { WEAPONS } from '../../shared/weapons.js';
 import { BUILDERS } from './guns.js';
 import { applySkin } from './skins.js';
+import { slash, thrust as stabCurve } from './knifeAnims.js';
 import { animateMagParts, resetMagParts, reachOf } from './reloadAnim.js';
 
 const createMaterial = (color, roughness = 0.8, metalness = 0) =>
@@ -764,14 +765,14 @@ export class CharacterRig {
     }
   }
 
-  setWeapon(id) {
-    if (!BUILDERS[id] || id === this.weaponId) {
+  setWeapon(id, build = BUILDERS[id], definition = WEAPONS.find((weapon) => weapon.id === id)) {
+    if (!build || id === this.weaponId) {
       return;
     }
     this.weaponId = id;
     disposeGroup(this.weaponHolder);
     this.weaponHolder.clear();
-    const built = BUILDERS[id](false, this.lowReady && fineDetail, this.tactical);
+    const built = build(false, this.lowReady && fineDetail, this.tactical);
     const group = built.group;
     this.built = built;
     this.relElapsed = 0;
@@ -786,14 +787,17 @@ export class CharacterRig {
         object.castShadow = true;
       }
     });
-    if (WEAPONS.find((width) => width.id === id)?.grenade) {
+    if (definition?.grenade) {
       group.scale.setScalar(1.6);
     }
     this.weapon = group;
     this.weaponHolder.add(group);
     applySkin(group, this.skinId);
-    const definition = WEAPONS.find((width) => width.id === id);
-    this.slot = definition?.slot || 'primary';
+    this.slot = definition?.tool
+      ? 'melee'
+      : definition?.slot === 'launcher'
+        ? 'primary'
+        : definition?.slot || 'primary';
     this.reloadTime = definition?.reloadTime || 2.5;
     this.mode = this.lowReady
       ? 'low'
@@ -1136,10 +1140,10 @@ export class CharacterRig {
       width.position.copy(hand).sub(NADE_GRIP.clone().applyQuaternion(width.quaternion));
     } else if (this.mode === 'melee') {
       const swing = this.swingT > 0 ? 1 - this.swingT : 0;
-      const sweep = Math.sin(swing * Math.PI);
-      const yaw = this.swingT > 0 ? this.swingDir * (0.8 - 1.6 * swing) : 0.15;
+      const sweep = slash(swing);
+      const yaw = 0.15 - this.swingDir * sweep * 0.93;
       this.stabT = Math.max(0, (this.stabT || 0) - deltaTime * 2.3);
-      const thrust = this.stabT > 0 ? Math.sin((1 - this.stabT) * Math.PI) : 0;
+      const thrust = this.stabT > 0 ? stabCurve(1 - this.stabT) : 0;
       quaternion.setFromEuler(
         new THREE.Euler(pitchDelta - sweep * 0.4, yaw * (1 - thrust), 0, 'YXZ'),
       );
@@ -1214,9 +1218,9 @@ export class CharacterRig {
     } else if (this.leftGrip) {
       handL = this.leftGrip.clone().applyQuaternion(width.quaternion).add(width.position);
     } else if ((holdsLongGun ?? null) !== null) {
-      handL = new THREE.Vector3(-0.01, this.supportY, holdsLongGun)
-        .applyQuaternion(width.quaternion)
-        .add(width.position);
+      handL = new THREE.Vector3(-0.01, this.supportY, holdsLongGun);
+      if (parts?.supportOffset) handL.add(parts.supportOffset);
+      handL.applyQuaternion(width.quaternion).add(width.position);
     } else {
       handL = new THREE.Vector3(-0.045, -0.1, 0.05)
         .applyQuaternion(width.quaternion)
@@ -1224,8 +1228,9 @@ export class CharacterRig {
     }
     if (reloadMag?.direction && release > 0.01) {
       const spot = parts.handTo
-        ? new THREE.Vector3(-0.01, -0.045, parts.support).add(parts.handTo)
+        ? new THREE.Vector3(-0.01, this.supportY, parts.support).add(parts.handTo)
         : parts.mags[0].userData.bottom.clone().add(new THREE.Vector3(0, -0.02, 0));
+      spot.x += reloadMag.lateral;
       const magnitude = spot
         .addScaledVector(reloadMag.direction, reloadMag.out)
         .applyQuaternion(width.quaternion)

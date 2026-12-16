@@ -127,6 +127,9 @@ export function boardingRules(types, ranks, rankOf, freeSeat, walkTo, takeWheel)
       state.route = null;
       state.driveDir = 1;
       state.driveDirUntil = 0;
+      state.escape = state.lastEscape = null;
+      state.unstickUntil = 0;
+      state.wallAhead = false;
       state.passSide = 0;
       state.progress = null;
       state.reverseUntil = state.passUntil = 0;

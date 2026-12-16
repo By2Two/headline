@@ -1,3 +1,6 @@
+import { flightControls } from '../flightControls.js';
+import { rotorWash, moveWash } from '../rotorWash.js';
+import { flightModel } from '../../../shared/helicopter.js';
 import { terrainSmokeField } from '../../../shared/smoke.js';
 import { canCapture } from '../../../shared/milsim/maps.js';
 import * as THREE from 'three';
@@ -587,12 +590,8 @@ export class MilsimEngine extends Engine {
     this.lobby.setWeapon(kit.primary.id);
     const weapon = mw(kit.primary.id);
     if (rig.weapon && weapon) {
-      const muzzleZ = rig.muzzle ? rig.muzzle.z : -0.6;
-      attachOptic(rig.weapon, builtInOptic(weapon, kit.primary.optic) || kit.primary.optic, {
-        muzzleZ: muzzleZ,
-        builtIn: !!builtInOptic(weapon),
-      });
-      attachGear(rig.weapon, kit.primary, new THREE.Vector3(0, 0.012, muzzleZ));
+      attachOptic(rig.weapon, builtInOptic(weapon, kit.primary.optic) || kit.primary.optic);
+      rig.muzzle = attachGear(rig.weapon, kit.primary, rig.built.muzzle);
     }
     if (!this.lobbyProps) {
       const add = (gun, position, rotation) => {
@@ -1164,6 +1163,9 @@ export class MilsimEngine extends Engine {
             this.vehSim.steer,
             this.vehSim.rotor,
             this.vehSim.coll,
+            this.vehSim.pitchRate = 0,
+            this.vehSim.rollRate = 0,
+            this.vehSim.yawRate = this.vehSim.yawRate,
           ] = message.s;
         }
         if (this.vehSim && this.vehSim.id === message.id) {
@@ -1498,7 +1500,10 @@ export class MilsimEngine extends Engine {
       this.viewmodel.setOptic(secondaryIndex, 'iron');
       this.viewmodel.setAttach(secondaryIndex, { rail: kit.secondary.rail });
     }
-    this.viewmodel.setOptic(IDX.mg, 'iron');
+    if (primaryIndex !== IDX.mg) {
+      this.viewmodel.setOptic(IDX.mg, 'iron');
+      this.viewmodel.setAttach(IDX.mg, {});
+    }
     this.viewmodel.setOptic(IDX.rpg, 'iron');
   }
 
@@ -1738,6 +1743,7 @@ export class MilsimEngine extends Engine {
     }
     if (seat === 0 && vehicle) {
       const structure = vehicle.st;
+      this.heliYaw = 0;
       this.vehSim = {
         id,
         type: structure.type,
@@ -1748,14 +1754,15 @@ export class MilsimEngine extends Engine {
         yaw: structure.yaw,
         pitch: structure.pitch,
         roll: structure.roll,
-        v: 0,
-        vx: 0,
-        vy: 0,
-        vz: 0,
+        v: VEHICLES[structure.type].kind === 'heli' ? structure.v || 0 : 0,
+        vx: structure.vx || 0,
+        vy: structure.vy || 0,
+        vz: structure.vz || 0,
         steer: 0,
         yawRate: 0,
         rotor: structure.rotor || 0,
-        coll: 0,
+        coll: structure.coll || 0,
+        passengers: structure.passengers || 0,
         onGround: true,
         alive: true,
         cargo: structure.cargo,
@@ -1931,6 +1938,7 @@ export class MilsimEngine extends Engine {
       const mine = this.vehSim && this.vehSim.id === structure.id;
       if (mine) {
         this.vehSim.comp = structure.comp;
+        this.vehSim.passengers = structure.passengers || 0;
         this.vehSim.flipped = structure.flipped;
         this.vehSim.burning = !!structure.burning;
       }
@@ -2045,6 +2053,7 @@ export class MilsimEngine extends Engine {
         vehicle.lastCrate = performance.now();
         this.crateHop(state);
       }
+      if (running && definition.kind === 'heli') rotorWash(this, vehicle, state, entry, deltaTime);
       this.vehicleFire(vehicle, state, definition, entry);
     }
     for (const [id, vehicle] of this.veh) {
@@ -2146,29 +2155,8 @@ export class MilsimEngine extends Engine {
     const eng = this.engineOn;
     let impact;
     if (definition.kind === 'heli') {
-      this.heliYaw *= Math.exp(-deltaTime * 6);
-      impact = stepHeli(
-        vehicle,
-        {
-          engine: eng,
-          assist: true,
-          coll:
-            live && eng
-              ? (kit.has('ShiftLeft') || kit.has('ShiftRight') ? 1 : 0) -
-                (kit.has('KeyC') || kit.has('ControlLeft') ? 1 : 0)
-              : 0,
-          pitch: live ? (kit.has('KeyW') ? 1 : 0) - (kit.has('KeyS') ? 1 : 0) : 0,
-          roll: live ? (kit.has('KeyD') ? 1 : 0) - (kit.has('KeyA') ? 1 : 0) : 0,
-          yaw: clamp(
-            this.heliYaw +
-              (live ? ((kit.has('KeyQ') ? 1 : 0) - (kit.has('KeyE') ? 1 : 0)) * 0.9 : 0),
-            -1.2,
-            1.2,
-          ),
-        },
-        deltaTime,
-        this.world,
-      );
+      const controls = flightControls(this, vehicle, live, eng, deltaTime);
+      impact = stepHeli(vehicle, controls, deltaTime, this.world);
     } else {
       impact = stepCar(
         vehicle,
@@ -2208,6 +2196,9 @@ export class MilsimEngine extends Engine {
           vehicle.steer,
           vehicle.rotor,
           vehicle.coll,
+          ...(definition.kind === 'heli'
+            ? [vehicle.pitchRate, vehicle.rollRate, vehicle.yawRate]
+            : []),
         ].map((positionX) => Math.round(positionX * 1000) / 1000),
         ...(vehicle.rammed ? { r: [...new Set(vehicle.rammed)].slice(0, 4) } : null),
       });
@@ -2238,6 +2229,8 @@ export class MilsimEngine extends Engine {
         this.inv.loaded[IDX.mg] = { n: ammoInfo[1], ammo: ammoInfo[2], size: ammoInfo[3] };
       }
       this.cur = IDX.mg;
+      this.viewmodel.setOptic(IDX.mg, 'iron');
+      this.viewmodel.setAttach(IDX.mg, {});
       this.viewmodel.setWeapon(IDX.mg);
       this.yaw = this.mount.yaw0;
       this.pitch = 0;
@@ -2272,6 +2265,10 @@ export class MilsimEngine extends Engine {
   leaveMount(fromServer = false) {
     if (!this.mount) {
       return;
+    }
+    if (this.mount.kind === 'mg' && this.kit?.primary?.id === MW[IDX.mg].id) {
+      this.viewmodel.setOptic(IDX.mg, this.kit.primary.optic);
+      this.viewmodel.setAttach(IDX.mg, this.kit.primary);
     }
     const previous = this.mount.prevCur;
     this.mount = null;
@@ -2595,6 +2592,8 @@ export class MilsimEngine extends Engine {
         this.toggleLoad('load');
       } else if (center === 'KeyU') {
         this.toggleLoad('unload');
+      } else if (center === 'KeyZ' && this.vehSim && VEHICLES[this.vehSim.type].kind === 'heli') {
+        this.vehSim.autoHover = !this.vehSim.autoHover;
       } else if (center === 'KeyH') {
         this.tp = !this.tp;
       } else if (center === 'KeyE' && this.vehSim && VEHICLES[this.vehSim.type].kind === 'car') {
@@ -3371,9 +3370,10 @@ export class MilsimEngine extends Engine {
       }
       if (this.myVeh.seat === 0 && definition.kind === 'heli') {
         lines.push(
-          '[Shift / C] Up / down',
+          '[Shift / C] Collective + / −',
           '[Q / E] or [Mouse] Turn',
           '[W A S D] Tilt',
+          '[Z] Auto-hover',
           '[V] Look around',
         );
       }
@@ -4867,6 +4867,7 @@ export class MilsimEngine extends Engine {
       forward.sp.scale.setScalar(forward.s0 * (1 + kit * forward.grow));
       forward.sp.position.y += deltaTime * (forward.rise ?? 0.4);
       forward.sp.material.opacity = (forward.op || 0.8) * (1 - kit);
+      if (forward.driftX !== undefined) moveWash(forward, deltaTime, kit);
       if (kit < 1) {
         return true;
       }
@@ -5571,11 +5572,9 @@ export class MilsimEngine extends Engine {
           }
           cam.lookAt(target);
         } else {
-          cam.position.set(
-            currentSeatWorld[0],
-            currentSeatWorld[1] + (this.gunnerOn || this.commander ? 0.85 : 0.62),
-            currentSeatWorld[2],
-          );
+          const eyeHeight = this.gunnerOn || this.commander ? 0.85 : 0.62;
+          const [x, y, z] = SEATS[vehicle.st.type][this.myVeh.seat] ?? SEATS[vehicle.st.type][0];
+          cam.position.set(...vehicleToWorld(vehicle.st, x, y + eyeHeight, z));
           scratchQuaternion.setFromEuler(
             scratchEuler.set(vehicle.st.pitch, vehicle.st.yaw, vehicle.st.roll, 'YXZ'),
           );
@@ -6170,7 +6169,16 @@ export class MilsimEngine extends Engine {
           cargo: definition.cargo ? Math.round(structure.cargo || 0) : null,
           cargoMax: definition.cargo || 0,
           loading: structure.loading,
-          alt: Math.round(structure.y - heightAt(structure.x, structure.z)),
+          alt: Math.round(
+            structure.y -
+              Math.max(
+                this.groundFn(structure.x, structure.z, structure.y),
+                heightAt(structure.x, structure.z) + waterDepth(structure.x, structure.z),
+              ),
+          ),
+          autoHover: !!structure.autoHover,
+          loadFactor: (structure.loadFactor ?? 0).toFixed(1),
+          rpm: Math.round((structure.rotor || 0) * flightModel(structure.type).rpm),
           vs: Math.round((structure.vy || 0) * 10) / 10,
           coll: Math.round((structure.coll || 0) * 100),
           rotor: Math.round((structure.rotor || 0) * 100),

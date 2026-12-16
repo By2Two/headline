@@ -14,21 +14,17 @@ const hop = (progress, start, end) =>
   progress > start && progress < end ? Math.sin(((progress - start) / (end - start)) * Math.PI) : 0;
 
 // A cut has three beats: a short wind-up the other way, a fast strike, a slower recovery.
-const slash = (progress) => {
-  if (progress < 0.14) {
-    return -0.28 * Math.sin((progress / 0.14) * Math.PI * 0.5);
-  }
-  if (progress < 0.42) {
-    const strike = (progress - 0.14) / 0.28;
-    return -0.28 + 1.28 * (1 - (1 - strike) ** 3);
-  }
-  return ease(1 - (progress - 0.42) / 0.58);
-};
-// A thrust pulls back first, then drives forward and returns.
-const thrust = (progress) =>
-  progress < 0.3
-    ? -Math.sin((progress / 0.3) * Math.PI * 0.5) * 0.4
-    : Math.sin(((progress - 0.3) / 0.7) * Math.PI);
+export const slash = (t) =>
+  -0.26 * seg(t, 0, 0.18) +
+  1.26 * seg(t, 0.18, 0.43) -
+  1.06 * seg(t, 0.46, 0.89) +
+  0.06 * seg(t, 0.89, 1);
+
+export const thrust = (t) =>
+  -0.28 * seg(t, 0, 0.24) +
+  1.28 * seg(t, 0.24, 0.46) -
+  1.035 * seg(t, 0.53, 0.92) +
+  0.035 * seg(t, 0.92, 1);
 
 // The hand is never perfectly still.
 const breathe = (pose, time, amount = 1) => {
@@ -45,7 +41,10 @@ const makeSlash =
     const strike = Math.max(0, stage);
     pose.position.x -= stage * across * direction;
     pose.position.z -= strike * forward;
-    pose.position.y -= env(Math.min(1, progress / 0.6)) * dip;
+    const arc = hop(progress, 0.13, 0.72);
+    pose.position.y += dip * (hop(progress, 0, 0.31) - arc);
+    pose.position.z -= arc * 0.05;
+    pose.rotation.x += 0.14 * hop(progress, 0.52, 0.98);
     pose.rotation.y += stage * yaw * direction;
     pose.rotation.z += stage * roll * direction;
     pose.rotation.x -= strike * pitch;
@@ -62,7 +61,8 @@ const makeStab =
     pose.position.x -= strike * 0.05;
     pose.rotation.x -= stage * pitch;
     pose.rotation.y += stage * yaw;
-    pose.rotation.z += strike * twist;
+    pose.rotation.z += strike * twist - 0.16 * hop(progress, 0.54, 0.95);
+    pose.position.y += 0.026 * hop(progress, 0.1, 0.46);
   };
 
 // Overhead chop: raise, bring down hard, recover.
@@ -75,7 +75,11 @@ const makeChop =
     pose.rotation.x += raise * lifted - fall * down + (fall - raise) * back;
     pose.position.y += lift * lifted - (lift + 0.08) * down + 0.08 * back;
     pose.position.z -= drive * down * (1 - back);
-    pose.rotation.z += lean * direction * (down - back);
+    const side = typeof direction === 'number' ? direction : 1;
+    pose.rotation.z += lean * side * (down - back);
+    pose.position.x -= side * 0.054 * (lifted - back);
+    pose.rotation.y += side * 0.23 * hop(progress, 0.22, 0.92);
+    pose.rotation.x += 0.07 * hop(progress, 0.52, 0.73);
   };
 
 // Bring the blade up in front of the face for a look.
@@ -83,7 +87,9 @@ const present = (pose, progress, side = 0.12) => {
   const eased = inOut(progress);
   pose.position.x -= side * eased;
   pose.position.y += 0.05 * eased;
-  pose.position.z += 0.07 * eased;
+  pose.position.z += 0.047 * eased;
+  pose.rotation.y += 0.22 * hop(progress, 0, 0.31) - 0.14 * hop(progress, 0.73, 1);
+  pose.position.y -= 0.011 * hop(progress, 0.72, 1);
   pose.rotation.x += 0.2 * eased;
   return eased;
 };
@@ -174,6 +180,8 @@ export const KNIFE_ANIMS = {
         TAU * seg(progress, 0.3, 0.48) -
         TAU * seg(progress, 0.82, 0.96);
       spin.rotation.y += TAU * seg(progress, 0.5, 0.66);
+      spin.position.z -= 0.044 * hop(progress, 0.46, 0.83);
+      pose.rotation.z -= 0.29 * hop(progress, 0.49, 0.72);
       spin.rotation.z += TAU * seg(progress, 0.66, 0.82);
       spin.position.y +=
         0.035 *
