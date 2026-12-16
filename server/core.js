@@ -1,3 +1,4 @@
+import { smokeField } from '../shared/smoke.js';
 import {
   TICK_MS,
   TICK_RATE,
@@ -109,6 +110,13 @@ const CMD_BURST = 30;
 const MOVE_DT = 1 / 60;
 const roundToFourDecimals = (value) => Math.round(value * 10000) / 10000;
 const axis = (value) => Math.max(-1, Math.min(1, Math.round(Number(value)) || 0));
+const LOOK_EPSILON = 0.01;
+const movedSinceSpawn = (player, command) =>
+  axis(command[1]) !== 0 ||
+  axis(command[2]) !== 0 ||
+  !!command[3] ||
+  Math.abs(command[7] - player.yaw) > LOOK_EPSILON ||
+  Math.abs(command[8] - player.pitch) > LOOK_EPSILON;
 const now = () => performance.now();
 
 const rooms = new Map();
@@ -361,6 +369,7 @@ function spawn(room, player) {
   player.crouch = false;
   player.hp = MAX_HP;
   player.alive = true;
+  player.buyLocked = false;
   player.spawnCount++;
   player.history = [];
   player.slots = ffa(room)
@@ -634,7 +643,12 @@ function handleNade(room, player, message, currentTime) {
     owner: player.id,
     w: player.weapon,
     kind: weapon.grenade,
-    n: nadeStart(origin, direction, !!message.lob),
+    n: nadeStart(
+      origin.map(roundToFourDecimals),
+      direction.map(roundToFourDecimals),
+      !!message.lob,
+      room.solids,
+    ),
     t0: currentTime,
     acc: 0,
   });
@@ -759,7 +773,12 @@ function tickNades(room, currentTime) {
         roundToTwoDecimals(grenade.n.y),
         roundToTwoDecimals(grenade.n.z),
       ];
-      room.smokes.push({ p: player, until: currentTime + NADE.smokeMs });
+      room.smokes.push({
+        p: player,
+        field: smokeField(player, room.solids),
+        start: currentTime,
+        until: currentTime + NADE.smokeMs,
+      });
       broadcast(room, { t: 'smoke', id: grenade.id, p: player });
       return false;
     }
@@ -836,7 +855,8 @@ function traceRay(room, player, weapon, origin, direction, rewindTime, currentTi
   let mult = 1;
   for (const hit of victims) {
     const falloff = Math.pow(weapon.range, hit.t / 12.7);
-    const armor = hit.part === 'legs' ? 1 : (weapon.armorPen ?? 1);
+    const armored = hit.q.armor > 0 && hit.part !== 'legs';
+    const armor = armored ? (weapon.armorPen ?? 1) : 1;
     const damage =
       weapon.dmg *
       (weapon.partMult || PART_MULT)[hit.part] *
@@ -1441,6 +1461,9 @@ function handleMessage(player, message) {
           MOVE_DT,
           solidsFor(room, player),
         );
+        if (!player.buyLocked && movedSinceSpawn(player, command)) {
+          player.buyLocked = true;
+        }
         player.lastSeq = command[0];
         player.yaw = command[7];
         player.pitch = Math.max(-1.6, Math.min(1.6, command[8]));

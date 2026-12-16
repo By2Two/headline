@@ -9,7 +9,7 @@ import {
   C4,
 } from '../shared/weapons.js';
 import { COMP, siteAt } from '../shared/comp.js';
-import { smokeBlocks } from '../shared/nade.js';
+import { smokeBlocks } from '../shared/smoke.js';
 import { frozen } from './comp.js';
 import { createMoveState, stepPlayer } from '../shared/movement.js';
 import { raycastWorld } from '../shared/raycast.js';

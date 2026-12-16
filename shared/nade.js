@@ -19,12 +19,15 @@ export const NADE = {
   smokeRadius: 4.2,
 };
 
-export function nadeStart(origin, direction, lob = false) {
+export function nadeStart(origin, direction, lob = false, solids = []) {
   const speed = lob ? NADE.lobSpeed : NADE.throwSpeed;
+  const start = [origin[0], origin[1] - 0.1, origin[2]];
+  const hit = sweep(start, direction, 0.4, solids);
+  const reach = hit ? Math.max(0, hit.t - 0.001) : 0.4;
   return {
-    x: origin[0] + direction[0] * 0.4,
-    y: origin[1] + direction[1] * 0.4 - 0.1,
-    z: origin[2] + direction[2] * 0.4,
+    x: origin[0] + direction[0] * reach,
+    y: origin[1] + direction[1] * reach - 0.1,
+    z: origin[2] + direction[2] * reach,
     vx: direction[0] * speed,
     vy: direction[1] * speed + 2.2,
     vz: direction[2] * speed,
@@ -32,73 +35,73 @@ export function nadeStart(origin, direction, lob = false) {
   };
 }
 
+// Sweep the game object's center against padded level geometry. The map
+// replaces its solids array when a door breaks, invalidating this cache.
+const paddedMaps = new WeakMap();
+function sweep(point, direction, distance, solids) {
+  let padded = paddedMaps.get(solids);
+  if (!padded) {
+    padded = solids.map((box) => ({
+      min: box.min.map((value) => value - NADE.radius),
+      max: box.max.map((value) => value + NADE.radius),
+    }));
+    paddedMaps.set(solids, padded);
+  }
+  const hit = raycastWorld(point, direction, distance, padded);
+  if (direction[1] < -1e-6) {
+    const floor = Math.max(0, point[1] - NADE.radius) / -direction[1];
+    if (floor <= (hit?.t ?? distance)) {
+      return { t: floor, normal: [0, 1, 0] };
+    }
+  }
+  return hit;
+}
+
 export function stepNade(grenade, solids) {
   if (grenade.rest) {
     return false;
   }
-  const deltaTime = NADE.dt;
-  grenade.vy -= NADE.gravity * deltaTime;
-  const speed = Math.hypot(grenade.vx, grenade.vy, grenade.vz);
-  const distance = speed * deltaTime;
-  if (distance < 1e-6) {
-    return false;
-  }
-  const direction = [grenade.vx / speed, grenade.vy / speed, grenade.vz / speed];
-  const hit = raycastWorld(
-    [grenade.x, grenade.y, grenade.z],
-    direction,
-    distance + NADE.radius,
-    solids,
-  );
-  if (!hit) {
-    grenade.x += grenade.vx * deltaTime;
-    grenade.y += grenade.vy * deltaTime;
-    grenade.z += grenade.vz * deltaTime;
-    return false;
-  }
-  const back = Math.max(0, hit.t - NADE.radius);
-  grenade.x += direction[0] * back;
-  grenade.y += direction[1] * back;
-  grenade.z += direction[2] * back;
-  const [normalX, normalY, normalZ] = hit.normal;
-  const normalSpeed = grenade.vx * normalX + grenade.vy * normalY + grenade.vz * normalZ;
-  const tangentX = grenade.vx - normalSpeed * normalX;
-  const tangentY = grenade.vy - normalSpeed * normalY;
-  const tangentZ = grenade.vz - normalSpeed * normalZ;
-  grenade.vx = tangentX * NADE.friction - normalSpeed * normalX * NADE.bounce;
-  grenade.vy = tangentY * NADE.friction - normalSpeed * normalY * NADE.bounce;
-  grenade.vz = tangentZ * NADE.friction - normalSpeed * normalZ * NADE.bounce;
-  if (normalY > 0.7 && Math.hypot(grenade.vx, grenade.vy, grenade.vz) < 1.2) {
-    grenade.vx = grenade.vy = grenade.vz = 0;
-    grenade.rest = true;
-  }
-  return Math.abs(normalSpeed) > 2;
-}
-
-export function smokeBlocks(smokes, from, to) {
-  for (const smoke of smokes) {
-    const center = [smoke.p[0], smoke.p[1] + 1.2, smoke.p[2]];
-    const direction = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-    const len2 =
-      direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2] || 1;
-    const coverage = Math.max(
-      0,
-      Math.min(
-        1,
-        ((center[0] - from[0]) * direction[0] +
-          (center[1] - from[1]) * direction[1] +
-          (center[2] - from[2]) * direction[2]) /
-          len2,
-      ),
-    );
-    const distance = Math.hypot(
-      from[0] + direction[0] * coverage - center[0],
-      from[1] + direction[1] * coverage - center[1],
-      from[2] + direction[2] * coverage - center[2],
-    );
-    if (distance < NADE.smokeRadius * 0.85) {
-      return true;
+  let remaining = NADE.dt;
+  grenade.vy -= NADE.gravity * remaining;
+  let bounced = false;
+  for (let pass = 0; pass < 4 && remaining > 1e-6; pass++) {
+    const speed = Math.hypot(grenade.vx, grenade.vy, grenade.vz);
+    if (speed < 1e-6) {
+      break;
+    }
+    const direction = [grenade.vx / speed, grenade.vy / speed, grenade.vz / speed];
+    const hit = sweep([grenade.x, grenade.y, grenade.z], direction, speed * remaining, solids);
+    const travel = hit ? hit.t / speed : remaining;
+    grenade.x += grenade.vx * travel;
+    grenade.y += grenade.vy * travel;
+    grenade.z += grenade.vz * travel;
+    if (!hit) {
+      break;
+    }
+    remaining -= travel;
+    const [normalX, normalY, normalZ] = hit.normal;
+    const impact = -(grenade.vx * normalX + grenade.vy * normalY + grenade.vz * normalZ);
+    if (impact <= 0) {
+      grenade.rest = true;
+      break;
+    }
+    grenade.x += normalX * 0.0005;
+    grenade.y += normalY * 0.0005;
+    grenade.z += normalZ * 0.0005;
+    const rolling = normalY > 0.7 && impact < 1.25;
+    const friction = rolling ? 0.944 : NADE.friction;
+    const impulse = impact * (friction + (rolling ? 0 : NADE.bounce));
+    grenade.vx = grenade.vx * friction + normalX * impulse;
+    grenade.vy = grenade.vy * friction + normalY * impulse;
+    grenade.vz = grenade.vz * friction + normalZ * impulse;
+    bounced ||= impact > 2;
+    if (rolling && Math.hypot(grenade.vx, grenade.vz) < 0.32) {
+      grenade.rest = true;
+      break;
     }
   }
-  return false;
+  if (grenade.rest) {
+    grenade.vx = grenade.vy = grenade.vz = 0;
+  }
+  return bounced;
 }

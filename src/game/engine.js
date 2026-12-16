@@ -16,7 +16,9 @@ import { COMP, siteAt, nearSite } from '../../shared/comp.js';
 import { ECON, PRICES } from '../../shared/econ.js';
 import { allowedFor } from '../../shared/weapons.js';
 import { buildC4, BUILDERS } from './guns.js';
-import { NADE, nadeStart, stepNade, smokeBlocks } from '../../shared/nade.js';
+import { smokeField, smokeBlocks } from '../../shared/smoke.js';
+import { smokeVolume } from './smokeVolume.js';
+import { NADE, nadeStart, stepNade } from '../../shared/nade.js';
 import { buildWorld, disposeWorld } from './world.js';
 import { Effects } from './effects.js';
 import { Viewmodel } from './viewmodel.js';
@@ -37,6 +39,7 @@ const GRAPHICS = {
 };
 
 const MOUSE_LOCK_SETTLE_MS = 80;
+const BUY_LOCK_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space']);
 
 const FIXED_DT = 1 / 60;
 const HEAVY_GUNS = new Set(['awp', 'deagle', 'shotgun']);
@@ -98,7 +101,7 @@ export class Engine {
     this.broken = new Set();
     this.solids = solidsOf(this.map, this.broken);
     this.worldGroup = buildWorld(this.scene, this.map.id);
-    this.effects = new Effects(this.scene);
+    this.effects = new Effects(this.scene, new.target === Engine);
     this.effects.ground = (positionX, positionZ) => groundAt(this.map, positionX, positionZ);
     this.comp = null;
     this.nades = new Map();
@@ -118,7 +121,7 @@ export class Engine {
     this.bombLed = bomb.led;
     this.bombProp.visible = false;
     this.scene.add(this.bombProp);
-    this.viewmodel = new Viewmodel();
+    this.viewmodel = new Viewmodel(new.target === Engine);
     this.audio = new GameAudio(settings.volume);
     this.net = new Net(
       (message) => this.onMessage(message),
@@ -164,8 +167,8 @@ export class Engine {
     this.look = sanitizeLook(settings.look);
     // The figure in the menu is always built at full detail, whatever the last match used.
     setCharacterDetail(true);
-    this.lobby = new Lobby(this.loadout.primary, this.look);
-    this.selfBody = new CharacterRig(this.look);
+    this.lobby = new Lobby(this.loadout.primary, this.look, new.target === Engine);
+    this.selfBody = new CharacterRig(this.look, { tactical: new.target === Engine });
     this.viewmodel.setLook(this.look);
     this.selfBody.torso.visible = false;
     this.selfBody.pelvis.children.forEach((competitive) => {
@@ -274,6 +277,7 @@ export class Engine {
     this.net.close();
     this.lobby.dispose();
     this.selfBody.dispose();
+    if (this.effects.tactical) this.clearNades();
     this.renderer.dispose();
   }
 
@@ -421,6 +425,7 @@ export class Engine {
     disposeWorld(this.scene, this.worldGroup);
     this.worldGroup = buildWorld(this.scene, map.id);
     this.applyGraphics();
+    if (this.effects.tactical) this.clearNades();
     this.effects.clear();
   }
 
@@ -806,6 +811,9 @@ export class Engine {
         return;
       }
       this.keys.add(event.code);
+      if (BUY_LOCK_KEYS.has(event.code)) {
+        this.buyLocked = true;
+      }
       if (event.code === 'KeyT' && this.joined) {
         this.openChat();
       } else if (event.code === 'KeyR') {
@@ -898,6 +906,9 @@ export class Engine {
     }
     this.mouseAvg += (magnitude - this.mouseAvg) * 0.2;
     this.applyLook(event.movementX, event.movementY);
+    if (magnitude > 0) {
+      this.buyLocked = true;
+    }
   }
 
   applyLook(mouseDeltaX, mouseDeltaY) {
@@ -1100,11 +1111,24 @@ export class Engine {
       }
       case 'smoke':
         this.endNade(message.id);
-        this.effects.smokeCloud(
-          new THREE.Vector3(message.p[0], message.p[1], message.p[2]),
-          NADE.smokeMs,
-        );
-        this.smokes.push({ p: message.p, until: performance.now() + NADE.smokeMs });
+        if (this.effects.tactical) {
+          const start = performance.now();
+          const field = smokeField(message.p, this.solids);
+          const volume = smokeVolume(
+            this.scene,
+            new THREE.Vector3(...message.p),
+            field,
+            NADE.smokeMs / 1000,
+            this.settings.tacGfx,
+          );
+          this.smokes.push({ p: message.p, field, volume, start, until: start + NADE.smokeMs });
+        } else {
+          this.effects.smokeCloud(
+            new THREE.Vector3(message.p[0], message.p[1], message.p[2]),
+            NADE.smokeMs,
+          );
+          this.smokes.push({ p: message.p, until: performance.now() + NADE.smokeMs });
+        }
         this.audio.smokePop(
           this.spatial({ x: message.p[0], y: message.p[1] + 0.3, z: message.p[2] }),
         );
@@ -1217,6 +1241,7 @@ export class Engine {
     this.outbox = [];
     this.corr.set(0, 0, 0);
     this.alive = true;
+    this.buyLocked = false;
     this.hp = 100;
     this.ammo = Array.isArray(message.am)
       ? message.am.map(([magnitude, reserve]) => ({ mag: magnitude, reserve }))
@@ -1549,7 +1574,6 @@ export class Engine {
       n: this.hitCounter,
       head: message.pt === 'head',
       kill: message.kill,
-      dmg: message.d,
     };
     this.effects.impact(
       new THREE.Vector3(message.pos[0], message.pos[1], message.pos[2]),
@@ -1892,8 +1916,8 @@ export class Engine {
   }
 
   updateNade(live, weapon, minimum, now) {
-    const PIN = 0.32;
-    const COCK = 0.22;
+    const PIN = this.effects.tactical ? 0.27 : 0.32;
+    const COCK = this.effects.tactical ? 0.108 : 0.22;
     const REL = 0.13;
     const END = 0.45;
     let snapshotState = this.nadeSt;
@@ -1952,6 +1976,7 @@ export class Engine {
       thr: throttleInput,
       relAt: REL / END,
       gone: snapshotState.sent,
+      lob: snapshotState.btn === 'r',
     };
     if (throttleInput >= 1) {
       this.nadeSt = null;
@@ -1968,10 +1993,18 @@ export class Engine {
 
   spawnNade(message) {
     const weapon = WEAPONS[message.w];
-    const mesh = (BUILDERS[weapon?.id] || BUILDERS.he)(false).group;
-    mesh.scale.setScalar(1.3);
+    const model = (BUILDERS[weapon?.id] || BUILDERS.he)(false, false, true);
+    const mesh = new THREE.Group();
+    model.ring.visible = false;
+    model.group.position.z = 0.06;
+    mesh.add(model.group);
+    mesh.scale.setScalar(1.18);
     this.scene.add(mesh);
-    this.nades.set(message.id, { n: nadeStart(message.o, message.d, !!message.lob), mesh, acc: 0 });
+    this.nades.set(message.id, {
+      n: nadeStart(message.o, message.d, !!message.lob, this.solids),
+      mesh,
+      acc: 0,
+    });
     if (message.i !== this.myId) {
       this.remotes.get(message.i)?.shot(true);
       this.audio.throwNade(this.spatial({ x: message.o[0], y: message.o[1], z: message.o[2] }));
@@ -1991,6 +2024,7 @@ export class Engine {
     for (const id of [...this.nades.keys()]) {
       this.endNade(id);
     }
+    for (const smoke of this.smokes) smoke.volume?.dispose();
     this.smokes = [];
     this.effects.clearSmoke();
   }
@@ -2006,13 +2040,21 @@ export class Engine {
       }
       nade.mesh.position.set(nade.n.x, nade.n.y, nade.n.z);
       if (!nade.n.rest) {
-        nade.mesh.rotation.x += deltaTime * 12;
-        nade.mesh.rotation.z += deltaTime * 7;
+        const spin = Math.min(13, Math.hypot(nade.n.vx, nade.n.vy, nade.n.vz) * 1.7);
+        nade.mesh.rotation.x += deltaTime * spin;
+        nade.mesh.rotation.z += deltaTime * spin * 0.53;
       }
     }
     const now = performance.now();
     if (this.smokes.length) {
-      this.smokes = this.smokes.filter((smoke) => smoke.until > now);
+      this.smokes = this.smokes.filter((smoke) => {
+        if (smoke.until <= now) {
+          smoke.volume?.dispose();
+          return false;
+        }
+        smoke.volume?.update((now - smoke.start) / 1000);
+        return true;
+      });
     }
   }
 
@@ -2047,7 +2089,7 @@ export class Engine {
 
   canBuyNow() {
     if (this.game === 'tdm') {
-      return this.alive && this.win < 0;
+      return this.alive && !this.buyLocked && this.win < 0;
     }
     const competitive = this.comp;
     if (!competitive || !this.alive || this.win >= 0) {

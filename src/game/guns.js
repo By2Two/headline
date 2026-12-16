@@ -3020,13 +3020,58 @@ const RAW_BUILDERS = {
     ),
 };
 
+// Tactical cosmetics use the same palette and bevels as the other handheld props.
+function styleThrowable(built, id) {
+  const smoke = id === 'smoke';
+  const paint = mat(smoke ? 0x324853 : 0x36422e, 0.58, 0.25);
+  const accent = mat(smoke ? 0x72d2c4 : 0xe6ab42, 0.48, 0.18);
+  const band = (radius, height, level, material) => {
+    const strip = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, height, 32), material);
+    strip.position.set(0, level, -0.06);
+    built.body.add(strip);
+  };
+  if (smoke) {
+    band(0.0309, 0.043, -0.026, paint);
+    band(0.031, 0.01, 0.036, paint);
+    band(0.0312, 0.004, -0.008, accent);
+    band(0.0312, 0.002, -0.015, accent);
+    for (const level of [-0.045, 0.045]) band(0.032, 0.003, level, GUNMETAL);
+    for (let index = 0; index < 3; index++) {
+      const mark = box(0.003, 0.013, 0.002, paint, 0.004 - index * 0.006, 0.018, -0.029);
+      mark.rotation.z = -0.34;
+      built.body.add(mark);
+    }
+  } else {
+    for (let index = 0; index < 12; index++) {
+      const angle = (index * Math.PI) / 6;
+      const panel = box(
+        0.016,
+        0.022,
+        0.005,
+        paint,
+        Math.sin(angle) * 0.034,
+        -0.017,
+        -0.06 + Math.cos(angle) * 0.034,
+      );
+      panel.rotation.y = angle;
+      built.body.add(panel);
+    }
+    band(0.037, 0.003, -0.011, accent);
+    band(0.035, 0.004, -0.034, GUNMETAL);
+  }
+}
+
 export const BUILDERS = Object.fromEntries(
   Object.entries(RAW_BUILDERS).map(([id, build]) => [
     id,
-    (height = true, detailed = height) => {
+    (height = true, detailed = height, tactical = false) => {
       fine = detailed;
       try {
-        return compactGun(build(height));
+        const built = build(height);
+        if (tactical && built.nade) {
+          styleThrowable(built, id);
+        }
+        return compactGun(built);
       } finally {
         fine = true;
       }

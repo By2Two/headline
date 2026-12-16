@@ -409,6 +409,59 @@ class PointBatch {
   }
 }
 
+// Bake the irregular rim and satellite drops once, shared by all impacts.
+function stainTexture(seed, pool = false) {
+  return canvasTexture(256, (ctx) => {
+    const random = seeded(seed);
+    ctx.translate(128, 128);
+    const radius = pool ? 91 : 49;
+    const phase = random() * Math.PI * 2;
+    const ink = ctx.createRadialGradient(-8, 6, 4, 0, 0, radius * 1.15);
+    ink.addColorStop(0, '#380309');
+    ink.addColorStop(0.72, '#670509');
+    ink.addColorStop(1, '#8a0a0d');
+    ctx.fillStyle = ink;
+    ctx.beginPath();
+    for (let index = 0; index < 160; index++) {
+      const angle = (index * Math.PI) / 80;
+      const radial =
+        radius *
+        (0.92 +
+          0.1 * Math.sin(5 * angle + phase) +
+          0.07 * Math.cos(9 * angle) +
+          0.04 * Math.sin(17 * angle + phase) +
+          random() * (pool ? 0.045 : 0.19));
+      ctx.lineTo(Math.cos(angle) * radial, Math.sin(angle) * radial);
+    }
+    ctx.closePath();
+    ctx.fill();
+    for (let index = 0; index < (pool ? 36 : 94); index++) {
+      const angle = random() * Math.PI * 2;
+      const distance = radius * 0.83 + random() ** 2 * (113 - radius * 0.83);
+      const width = 0.7 + random() * (125 - distance) * 0.069;
+      ctx.beginPath();
+      ctx.ellipse(
+        Math.cos(angle) * distance,
+        Math.sin(angle) * distance,
+        width * (1 + random() * 1.9),
+        width,
+        angle,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(255,170,155,0.24)';
+    ctx.lineWidth = 1.6;
+    for (let index = 0; index < 7; index++) {
+      const angle = 3.4 + random();
+      ctx.beginPath();
+      ctx.arc(0, 0, radius * (0.51 + random() * 0.3), angle, angle + random() * 0.23);
+      ctx.stroke();
+    }
+  });
+}
+
 function bloodTexture(seed, wound) {
   const size = 128;
   return canvasTexture(size, (context) => {
@@ -498,7 +551,8 @@ const BLOOD = new THREE.Color(0x8a0a0e);
 const BLOOD_MIST = new THREE.Color(0x9c1216);
 
 export class Effects {
-  constructor(scene) {
+  constructor(scene, tactical = false) {
+    this.tactical = tactical;
     this.scene = scene;
     this.tracers = [];
     this.decals = [];
@@ -556,7 +610,10 @@ export class Effects {
         polygonOffset: true,
         polygonOffsetFactor: -4,
       });
-    this.splatMats = [11, 97, 555].map((seed) => decalMaterial(bloodTexture(seed, false)));
+    this.splatMats = [11, 97, 555].map((seed) =>
+      decalMaterial(tactical ? stainTexture(seed) : bloodTexture(seed, false)),
+    );
+    this.poolMat = tactical ? decalMaterial(stainTexture(43, true)) : this.splatMats[0];
     this.woundMats = [23, 321, 77].map((seed) => decalMaterial(woundTexture(seed, false)));
     this.exitMats = [51, 408].map((seed) => decalMaterial(woundTexture(seed, true)));
     this.drips = [];
@@ -996,7 +1053,7 @@ export class Effects {
     this.gibs = [];
   }
 
-  bloodSplat(point, normal, size = 0.5) {
+  bloodSplat(point, normal, size = 0.5, velocity) {
     const vector = new THREE.Vector3(normal[0], normal[1], normal[2]);
     const mesh = new THREE.Mesh(
       this.planeGeo,
@@ -1006,6 +1063,14 @@ export class Effects {
     mesh.lookAt(point.clone().add(vector));
     mesh.rotateZ(Math.random() * Math.PI * 2);
     mesh.scale.setScalar(size * (0.7 + Math.random() * 0.6));
+    if (this.tactical && velocity) {
+      // Align local X with the horizontal component of impact velocity.
+      mesh.rotation.set(-Math.PI / 2, 0, -Math.atan2(velocity.vz, velocity.vx));
+      const stretch =
+        1 + Math.min(1.6, Math.hypot(velocity.vx, velocity.vz) / (0.5 + Math.abs(velocity.vy)));
+      mesh.scale.x *= stretch;
+      mesh.scale.y /= stretch;
+    }
     this.addDecal(mesh);
   }
 
@@ -1097,7 +1162,7 @@ export class Effects {
   }
 
   pool(point) {
-    const mesh = new THREE.Mesh(this.planeGeo, this.splatMats[0]);
+    const mesh = new THREE.Mesh(this.planeGeo, this.poolMat);
     mesh.position.set(point.x, point.y + 0.012, point.z);
     mesh.rotation.x = -Math.PI / 2;
     mesh.rotation.z = Math.random() * Math.PI * 2;
@@ -1351,6 +1416,14 @@ export class Effects {
         const groundY = this.ground(object.position.x, object.position.z) + 0.08;
         if (object.position.y < groundY) {
           object.position.y = groundY;
+          if (this.tactical && gib.v.y < -2) {
+            this.bloodSplat(
+              new THREE.Vector3(object.position.x, groundY - 0.08, object.position.z),
+              [0, 1, 0],
+              Math.min(0.65, -gib.v.y * 0.07),
+              { vx: gib.v.x, vy: gib.v.y, vz: gib.v.z },
+            );
+          }
           gib.v.y = Math.abs(gib.v.y) * 0.25;
           gib.v.x *= 0.55;
           gib.v.z *= 0.55;
@@ -1461,7 +1534,11 @@ export class Effects {
     for (let index = this.pools.length - 1; index >= 0; index--) {
       const pool = this.pools[index];
       pool.t += deltaTime;
-      pool.mesh.scale.setScalar(0.05 + (pool.size - 0.05) * Math.min(1, pool.t / 3) ** 0.6);
+      const spread = Math.min(1, pool.t / 3);
+      pool.mesh.scale.setScalar(0.05 + (pool.size - 0.05) * spread ** 0.6);
+      if (this.tactical) {
+        pool.mesh.scale.y *= 0.56 + 0.23 * spread;
+      }
       if (pool.t > 3) {
         this.pools.splice(index, 1);
       }
@@ -1503,6 +1580,7 @@ export class Effects {
           new THREE.Vector3(particle.x, ground(particle.x, particle.z), particle.z),
           [0, 1, 0],
           particle.splatSize ?? 0.2,
+          particle,
         );
       }
     });

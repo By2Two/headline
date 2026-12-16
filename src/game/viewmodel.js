@@ -31,18 +31,58 @@ const CASING_COUNT = 8;
 const CASING_LIFE = 0.6;
 const CASING_GRAVITY = 5;
 
+// Keep the original materials as skin lookup keys. Only the first-person copies
+// receive the fine variation in roughness under moving highlights.
+function brushedFinish() {
+  const data = new Uint8Array(128 * 128 * 4);
+  for (let index = 0; index < data.length; index += 4) {
+    const row = Math.floor(index / 512);
+    data[index + 1] = 194 + 20 * Math.sin(row * 21.3) + Math.random() * 40;
+  }
+  const grain = new THREE.DataTexture(data, 128, 128);
+  grain.wrapS = grain.wrapT = THREE.RepeatWrapping;
+  grain.generateMipmaps = true;
+  grain.minFilter = THREE.LinearMipmapLinearFilter;
+  grain.magFilter = THREE.LinearFilter;
+  grain.needsUpdate = true;
+  const finishes = new Map();
+  return (mesh) => {
+    if (!mesh.isMesh || !(mesh.material.metalness > 0.55) || !mesh.geometry.attributes.uv) {
+      return;
+    }
+    const base = (mesh.userData.baseMat ??= mesh.material);
+    if (!finishes.has(base)) {
+      const finish = base.clone();
+      finish.roughnessMap = grain;
+      finish.roughness *= 1.1;
+      finishes.set(base, finish);
+    }
+    mesh.material = finishes.get(base);
+  };
+}
+
 export class Viewmodel {
-  constructor() {
+  constructor(tactical = false) {
+    this.tactical = tactical;
+    this.shotAge = Infinity;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(58, 1, 0.01, 5);
     this.scene.add(new THREE.AmbientLight(0xffffff, 1.3));
     const light = new THREE.DirectionalLight(0xffffff, 2);
     light.position.set(0.5, 1, 0.8);
     this.scene.add(light);
+    if (tactical) {
+      const rim = new THREE.DirectionalLight(0xbad7ff, 1.45);
+      rim.position.set(-1, 0.65, -0.85);
+      this.scene.add(rim);
+      light.color.setHex(0xffedd8);
+    }
 
     this.root = new THREE.Group();
     this.scene.add(this.root);
-    this.guns = WEAPONS.map((weapon) => (BUILDERS[weapon.id] || BUILDERS.rifle)());
+    this.guns = WEAPONS.map((weapon) =>
+      (BUILDERS[weapon.id] || BUILDERS.rifle)(true, true, tactical),
+    );
     this.guns.forEach((gun, gunIndex) => {
       if (!gun.melee) {
         return;
@@ -117,11 +157,16 @@ export class Viewmodel {
     this.casingMats = { brass, hull };
     this.casingNext = 0;
 
+    if (tactical) {
+      this.finish = brushedFinish();
+      this.guns.forEach((gun) => gun.group.traverse(this.finish));
+    }
     this.cur = 0;
     this.plant = 0;
     this.tapT = 0;
     this.tapKey = 0;
     this.flashT = 0;
+    this.stabT = 0;
     this.swingT = 0;
     this.swingDir = 1;
     this.bobT = 0;
@@ -135,6 +180,10 @@ export class Viewmodel {
     if (this.reloadGun) {
       this.resetReload(this.reloadGun);
       this.reloadGun = null;
+    }
+    if (this.tactical && this.cur !== index) {
+      this.shotAge = Infinity;
+      this.stabT = this.swingT = 0;
     }
     this.cur = index;
     this.curId = WEAPONS[index]?.id;
@@ -150,9 +199,13 @@ export class Viewmodel {
   }
 
   setSkins(map) {
-    WEAPONS.forEach((weapon, index) =>
-      applySkin(this.guns[index].group, map[weapon.id] || 'default'),
-    );
+    WEAPONS.forEach((weapon, index) => {
+      const group = this.guns[index].group;
+      applySkin(group, map[weapon.id] || 'default');
+      if (this.finish) {
+        group.traverse(this.finish);
+      }
+    });
   }
 
   fire(heavy = false) {
@@ -166,6 +219,7 @@ export class Viewmodel {
       this.swingDir = -this.swingDir;
       return;
     }
+    this.shotAge = 0;
     this.flashT = FLASH_TIME;
     const gunData = this.guns[this.cur];
     if (gunData.pump) {
@@ -423,10 +477,36 @@ export class Viewmodel {
       this.root.rotation.x -= drawRemaining * 0.7;
     }
 
+    if (this.tactical && !gun.nade) {
+      this.shotAge += deltaTime;
+      const breath = Math.sin(this.idleT * 1.65) * (1 - bobAmt);
+      const step = Math.sin(this.bobT - 0.45) * bobAmt;
+      this.root.position.y += breath * 0.0025;
+      this.root.rotation.z += step * 0.023 + breath * 0.005;
+      this.root.rotation.y += step * 0.012;
+      const lift = Math.sin(Math.PI * pose.draw);
+      this.root.rotation.z -= 0.17 * lift;
+      this.root.position.x += 0.024 * lift;
+      if (gun.melee) {
+        const sweep = Math.sin(Math.PI * this.swingT);
+        const thrust = Math.sin(Math.PI * this.stabT);
+        this.root.rotation.z += this.swingDir * sweep * 0.21 - thrust * 0.12;
+        this.root.position.y += 0.029 * sweep * Math.cos(Math.PI * this.swingT);
+        this.root.position.z += 0.022 * thrust * Math.cos(2 * Math.PI * this.stabT);
+      } else if (this.shotAge < 0.35) {
+        const elapsed = this.shotAge;
+        const settle = Math.sin(elapsed * 31) * Math.exp(-elapsed * 15);
+        this.root.rotation.x += 0.054 * settle;
+        this.root.rotation.z -= 0.036 * settle;
+        this.root.position.y += 0.009 * settle;
+      }
+    }
+
     const pistolGun = this.guns[this.cur];
     if (pistolGun.nade) {
       const nadeAnimation = this.nadeAnim || { pin: 0, cock: 0, thr: 0, relAt: 0.3, gone: false };
-      const pull = nadeAnimation.pin;
+      const ease = (positionX) => positionX * positionX * (3 - 2 * positionX);
+      const pull = this.tactical ? ease(nadeAnimation.pin) : nadeAnimation.pin;
       const away = Math.max(0, (pull - 0.45) / 0.55);
       if (pistolGun.left) {
         pistolGun.left.position.set(
@@ -445,7 +525,6 @@ export class Viewmodel {
           ),
         );
       pistolGun.ring.visible = !(away >= 1);
-      const ease = (positionX) => positionX * positionX * (3 - 2 * positionX);
       const cockEase = ease(nadeAnimation.cock);
       const blend =
         nadeAnimation.thr <= nadeAnimation.relAt
@@ -455,11 +534,31 @@ export class Viewmodel {
         nadeAnimation.thr > nadeAnimation.relAt
           ? (nadeAnimation.thr - nadeAnimation.relAt) / (1 - nadeAnimation.relAt)
           : 0;
-      this.root.position.x += 0.05 * cockEase - 0.09 * blend;
-      this.root.position.y += 0.07 * cockEase - 0.12 * blend - 0.25 * after;
-      this.root.position.z += 0.04 * cockEase - 0.2 * blend;
-      this.root.rotation.x += 0.45 * cockEase - 0.95 * blend;
-      this.root.rotation.z -= 0.2 * cockEase - 0.2 * blend;
+      if (this.tactical) {
+        const lob = nadeAnimation.lob;
+        const recovery = ease(after);
+        const arc = Math.sin(Math.PI * blend);
+        const tension = Math.sin(Math.PI * pull);
+        this.root.position.x += 0.043 * cockEase - 0.095 * blend - 0.026 * tension;
+        this.root.position.y +=
+          (lob ? -0.049 : 0.052) * cockEase +
+          (lob ? 0.09 : 0.026) * blend +
+          0.035 * arc -
+          0.27 * recovery;
+        this.root.position.z += 0.052 * cockEase - 0.187 * blend + 0.052 * recovery;
+        this.root.rotation.x +=
+          (lob ? -0.38 : 0.47) * cockEase + (lob ? 0.64 : -0.74) * blend - 0.36 * recovery;
+        this.root.rotation.z += 0.14 * tension - 0.32 * cockEase + 0.44 * blend;
+        this.root.rotation.y += 0.12 * arc;
+        pistolGun.left.rotation.z = -0.31 * away;
+        pistolGun.left.position.y -= 0.11 * away * away;
+      } else {
+        this.root.position.x += 0.05 * cockEase - 0.09 * blend;
+        this.root.position.y += 0.07 * cockEase - 0.12 * blend - 0.25 * after;
+        this.root.position.z += 0.04 * cockEase - 0.2 * blend;
+        this.root.rotation.x += 0.45 * cockEase - 0.95 * blend;
+        this.root.rotation.z -= 0.2 * cockEase - 0.2 * blend;
+      }
       pistolGun.body.visible = !nadeAnimation.gone;
     }
     if (pistolGun.bomb) {

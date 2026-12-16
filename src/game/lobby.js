@@ -13,7 +13,7 @@ function gradientTexture(draw, width, height) {
 }
 
 export class Lobby {
-  constructor(weaponId, look = DEFAULT_LOOK) {
+  constructor(weaponId, look = DEFAULT_LOOK, tactical = false) {
     const scene = (this.scene = new THREE.Scene());
     this.camera = new THREE.PerspectiveCamera(30, 1, 0.1, 60);
 
@@ -135,7 +135,7 @@ export class Lobby {
     );
     scene.add(this.dust);
 
-    this.rig = new CharacterRig(look, { lowReady: true });
+    this.rig = new CharacterRig(look, { lowReady: true, tactical });
     scene.add(this.rig.root);
 
     this.t = 0;

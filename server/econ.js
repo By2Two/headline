@@ -308,7 +308,7 @@ export function buy(room, player, id, now) {
 }
 
 export function freeBuy(room, player, id) {
-  if (!player.alive || room.winner >= 0) {
+  if (!player.alive || player.buyLocked || room.winner >= 0) {
     return false;
   }
   player.loadout ||= {};

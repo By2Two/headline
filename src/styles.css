@@ -961,9 +961,23 @@ label.name input,
   gap: 12px;
 }
 .settings label {
-  grid-template-columns: 150px 1fr 58px;
+  grid-template-columns: 130px minmax(0, 1fr) 58px;
   align-items: center;
   color: var(--fg2);
+}
+.settings label > input[type='range'],
+.settings label > select {
+  min-width: 0;
+  width: 100%;
+}
+.settings label.toggle > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 1101px) {
+  .start:has(.settings-screen) {
+    grid-template-columns: minmax(420px, 560px) 1fr minmax(300px, 400px);
+  }
 }
 .settings label.toggle {
   display: flex;
@@ -982,7 +996,7 @@ label.name input,
 }
 .controls div {
   display: grid;
-  grid-template-columns: 150px 1fr;
+  grid-template-columns: 130px minmax(0, 1fr);
   gap: 12px;
   padding: 6px 10px;
   background: var(--glass2);
@@ -2199,7 +2213,7 @@ label.name input,
 .dead-msg {
   position: absolute;
   left: 50%;
-  top: 60%;
+  bottom: 40%;
   transform: translateX(-50%);
   display: grid;
   justify-items: center;
@@ -2920,7 +2934,7 @@ label.name input,
   border-bottom-color: var(--acc);
 }
 .settings label:has(.settings-number) {
-  grid-template-columns: 150px 1fr 70px;
+  grid-template-columns: 130px minmax(0, 1fr) 70px;
 }
 
 .comp-lobby .pause-panel {
@@ -3007,34 +3021,6 @@ label.name input,
   .lobby-teams,
   .lobby-settings {
     grid-template-columns: 1fr;
-  }
-}
-
-/* Damage dealt, floating up from the crosshair. */
-.hitdmg {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  margin: -34px 0 0 22px;
-  font:
-    700 20px 'Barlow Condensed',
-    sans-serif;
-  color: #fff;
-  text-shadow: 0 0 3px rgba(0, 0, 0, 0.9);
-  pointer-events: none;
-  animation: hitdmg 0.7s ease-out forwards;
-}
-.hitdmg.head {
-  color: var(--red);
-}
-@keyframes hitdmg {
-  from {
-    opacity: 1;
-    transform: translateY(0);
-  }
-  to {
-    opacity: 0;
-    transform: translateY(-22px);
   }
 }
 

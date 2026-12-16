@@ -582,8 +582,9 @@ function stretch(metalness, start, end, thickness) {
 }
 
 export class CharacterRig {
-  constructor(look = DEFAULT_LOOK, { lowReady = false } = {}) {
+  constructor(look = DEFAULT_LOOK, { lowReady = false, tactical = false } = {}) {
     this.lowReady = lowReady;
+    this.tactical = tactical;
     this.m = makeLookMats();
     this.teamMat = createMaterial(0x888888, 0.7, 0.1);
     const { suit, vest, pouch, skin } = this.m;
@@ -606,6 +607,14 @@ export class CharacterRig {
       knee.add(block(0.2, 0.035, 0.3, BOOT, 0, -0.465, -0.04));
       knee.add(block(0.175, 0.1, 0.205, BOOT, 0, -0.3, 0));
       knee.add(block(0.14, 0.13, 0.05, BOOT, 0, -0.03, -0.095));
+      if (tactical && fineDetail) {
+        knee.add(block(0.11, 0.095, 0.024, suit, 0, -0.03, -0.12));
+        for (const height of [-0.09, -0.17]) {
+          knee.add(block(0.17, 0.024, 0.2, BOOT, 0, height, 0));
+        }
+        thigh.add(block(0.18, 0.04, 0.215, pouch, 0, -0.256, 0));
+        knee.add(block(0.18, 0.069, 0.094, BOOT, 0, -0.405, -0.16));
+      }
       if (side === 1) {
         thigh.add(block(0.05, 0.17, 0.11, BOOT, 0.105, -0.2, 0));
         thigh.add(block(0.19, 0.03, 0.215, BOOT, 0, -0.14, 0));
@@ -632,6 +641,23 @@ export class CharacterRig {
     torso.add(block(0.38, 0.32, 0.05, vest, 0, 0.32, 0.165));
     torso.add(block(0.09, 0.15, 0.05, pouch, -0.13, 0.4, 0.2));
     torso.add(block(0.14, 0.035, 0.02, pouch, 0.09, 0.44, -0.19));
+    if (tactical && fineDetail) {
+      for (const offset of [-0.14, 0, 0.14]) {
+        torso.add(block(0.116, 0.044, 0.022, vest, offset, 0.224, -0.201));
+        torso.add(block(0.026, 0.068, 0.014, pouch, offset, 0.2, -0.215));
+      }
+      for (const side of [-1, 1]) {
+        const strap = block(0.055, 0.24, 0.022, pouch, side * 0.158, 0.406, -0.19);
+        strap.rotation.z = side * 0.16;
+        torso.add(strap);
+        for (const height of [0.34, 0.365]) {
+          torso.add(block(0.069, 0.012, 0.014, vest, side * 0.167, height, -0.205));
+        }
+      }
+      for (const height of [0.21, 0.26, 0.31]) {
+        torso.add(block(0.35, 0.023, 0.014, pouch, 0, height, 0.193));
+      }
+    }
     this.pads = [
       block(0.17, 0.11, 0.21, this.teamMat, 0.29, 0.53, 0),
       block(0.17, 0.11, 0.21, this.teamMat, -0.29, 0.53, 0),
@@ -745,7 +771,7 @@ export class CharacterRig {
     this.weaponId = id;
     disposeGroup(this.weaponHolder);
     this.weaponHolder.clear();
-    const built = BUILDERS[id](false, this.lowReady && fineDetail);
+    const built = BUILDERS[id](false, this.lowReady && fineDetail, this.tactical);
     const group = built.group;
     this.built = built;
     this.relElapsed = 0;
@@ -1056,6 +1082,9 @@ export class CharacterRig {
     const cheek = this.mode === 'primary' ? aim : 0;
     this.head.rotation.x -= cheek * 0.12 + scopeAmount * 0.1;
     this.head.rotation.z = cheek * 0.15 + scopeAmount * 0.2;
+    if (this.tactical) {
+      this.head.rotation.z += 0.014 * breathe * still * (1 - aim) - this.kick * 0.032;
+    }
     if (!this.weapon) {
       return;
     }

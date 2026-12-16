@@ -667,7 +667,7 @@ function BoxesScreen({ inv, back, onOpen }) {
 
 function SettingsScreen({ settings, setSettings, back, milsim, war }) {
   return (
-    <div className="screen">
+    <div className="screen settings-screen">
       <ScreenHead title="Settings" onBack={back} />
       <Settings settings={settings} setSettings={setSettings} />
       {milsim && (

@@ -408,11 +408,6 @@ export default function Hud({ hud, engine, cross }) {
           className={`hitmarker ${hud.hit.head ? 'head' : ''} ${hud.hit.kill ? 'kill' : ''}`}
         />
       )}
-      {hud.hit && hud.hit.dmg > 0 && (
-        <div key={`d${hud.hit.n}`} className={`hitdmg ${hud.hit.head ? 'head' : ''}`}>
-          {Math.round(hud.hit.dmg)}
-        </div>
-      )}
       {!hud.alive && hud.deathBy && (
         <div className="death-recap">
           {hud.deathBy.self ? (
@@ -542,7 +537,6 @@ export default function Hud({ hud, engine, cross }) {
         <div className="dead-msg">
           <b>You died</b>
           <span>{hud.comp ? 'Wait for the next round' : `Respawning in ${hud.respawnIn}s`}</span>
-          {!hud.comp && <small>Press Esc to change weapons</small>}
         </div>
       )}
 
