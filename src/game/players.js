@@ -62,7 +62,21 @@ export class RemotePlayer {
       return;
     }
     this.lk = code;
-    this.rig.setLook(decodeLook(code));
+    const look = decodeLook(code);
+    if (look.char !== this.rig.char) {
+      this.clearWounds();
+      this.stumps = [];
+      this.gibbed = [];
+    }
+    this.rig.setLook(look);
+  }
+
+  get festive() {
+    return this.rig.char === 'tree';
+  }
+
+  sparkle(point, effects, count = 4, power = 1) {
+    effects.twinkle(point, count, this, power);
   }
 
   setSkin(skin) {
@@ -120,6 +134,10 @@ export class RemotePlayer {
   }
 
   addWound(point, shotDir, effects) {
+    if (this.festive) {
+      this.sparkle(point, effects, 3);
+      return null;
+    }
     const rig = this.rig;
     this.root.updateMatrixWorld(true);
     const meshes = [];
@@ -232,11 +250,16 @@ export class RemotePlayer {
           (Math.random() - 0.5) * 18,
         ),
         this,
+        { clean: this.festive },
       );
       part.visible = false;
       this.gibbed.push(part);
     }
     this.gibFx = effects;
+    if (this.festive) {
+      this.sparkle(limb.parent.localToWorld(new THREE.Vector3(...limb.at)), effects, 8, factor);
+      return true;
+    }
     const scratch = new THREE.Vector3();
     const stump = this.addStump(limb);
     effects.gush(() => (stump.parent ? stump.getWorldPosition(scratch) : null), 2.4, 0.9);
@@ -288,6 +311,11 @@ export class RemotePlayer {
   popHead(effects) {
     const head = this.limbs()[0];
     if (!this.rig.head.visible) {
+      return;
+    }
+    if (this.festive) {
+      const center = this.rig.torso.getWorldPosition(new THREE.Vector3());
+      this.sever(effects, head, center, 0.8);
       return;
     }
     const at = this.rig.head.getWorldPosition(new THREE.Vector3());
@@ -371,7 +399,11 @@ export class RemotePlayer {
         count++;
       }
     }
-    if (count) {
+    if (count && this.festive) {
+      const chest = this.rig.torso.getWorldPosition(new THREE.Vector3());
+      chest.y += 0.35;
+      this.sparkle(chest, effects, 6 + count * 4, 1.4);
+    } else if (count) {
       const chest = this.rig.torso.getWorldPosition(new THREE.Vector3());
       chest.y += 0.35;
       effects.bloodBurst(chest, Math.min(1.4, 0.6 + count * 0.2));

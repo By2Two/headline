@@ -1433,6 +1433,45 @@ label.name input,
   box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35);
 }
 
+.char-cards {
+  display: grid;
+  gap: 3px;
+}
+.char-card {
+  display: grid;
+  gap: 4px;
+  padding: 11px 14px;
+  text-align: left;
+  color: var(--fg2);
+  background: var(--glass2);
+  border: 0;
+  border-left: 3px solid transparent;
+  border-radius: 0;
+  cursor: pointer;
+  transition:
+    background 0.12s,
+    color 0.12s;
+}
+.char-card b {
+  font: 700 19px/1 var(--display);
+  text-transform: uppercase;
+  color: var(--fg);
+}
+.char-card span {
+  font-size: 13px;
+}
+.char-card:hover:not(.on) {
+  background: var(--s3);
+}
+.char-card.on {
+  background: var(--s3);
+  border-left-color: var(--acc);
+}
+.char-card:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
+}
+
 .cross-editor {
   display: grid;
   gap: 16px;

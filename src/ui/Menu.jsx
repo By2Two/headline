@@ -1144,7 +1144,7 @@ export default function Menu({
     }
     setOpening(null);
   };
-  const [tab, setTab] = useState('loadout');
+  const [tab, setTab] = useState('character');
   const [skinFor, setSkinFor] = useState(null);
   const [viewing, setViewing] = useState(null);
   const picking = tab === 'loadout' ? skinFor : null;
@@ -1234,7 +1234,11 @@ export default function Menu({
                 ? 'Choose your uniform, face and skin tone. Weapons and attachments are picked on the deploy screen.'
                 : 'Choose your uniform, face and skin tone. Weapons and gear are picked in-game at the arsenal.'}
             </p>
-            <CharacterEditor look={settings.look} onChange={set('look')} hide={['head']} />
+            <CharacterEditor
+              look={settings.look}
+              onChange={set('look')}
+              hide={['head', 'char']}
+            />
           </div>
         ) : (
           <div className="start-side">
@@ -1243,8 +1247,8 @@ export default function Menu({
               value={tab}
               onChange={setTab}
               tabs={[
-                ['loadout', 'Skins'],
-                ['character', 'Character'],
+                ['character', 'Characters'],
+                ['loadout', 'Weapon skins'],
                 ['crosshair', 'Crosshair'],
               ]}
             />

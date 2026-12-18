@@ -102,7 +102,7 @@ import {
 import { MilsimViewmodel } from './viewmodel.js';
 import { BulletDecals } from './decals.js';
 import { MilRemotePlayer } from './players.js';
-import { encodeLook } from '../../../shared/look.js';
+import { encodeLook, soldierLook } from '../../../shared/look.js';
 import {
   encodeGear,
   hasDoor,
@@ -367,6 +367,10 @@ function loadKit() {
 }
 
 export class MilsimEngine extends Engine {
+  fitLook(look) {
+    return soldierLook(look);
+  }
+
   constructor(canvas, store, settings) {
     super(canvas, store, settings);
     disposeWorld(this.scene, this.worldGroup);

@@ -164,18 +164,13 @@ export class Engine {
     this.slots = loadoutSlots(this.loadout, this.prefTeam);
     this.cur = this.slots[0];
     this.lastWeapon = this.slots[1];
-    this.look = sanitizeLook(settings.look);
+    this.look = this.fitLook(settings.look);
     // The figure in the menu is always built at full detail, whatever the last match used.
     setCharacterDetail(true);
     this.lobby = new Lobby(this.loadout.primary, this.look, true);
     this.selfBody = new CharacterRig(this.look, { tactical: true });
     this.viewmodel.setLook(this.look);
-    this.selfBody.torso.visible = false;
-    this.selfBody.pelvis.children.forEach((competitive) => {
-      if (competitive.isMesh) {
-        competitive.visible = false;
-      }
-    });
+    this.legsOnly(this.selfBody);
     this.selfBody.root.visible = false;
     this.scene.add(this.selfBody.root);
     this.ammo = freshAmmo();
@@ -347,9 +342,10 @@ export class Engine {
       }
     }
     if (state.look) {
-      this.look = sanitizeLook(state.look);
+      this.look = this.fitLook(state.look);
       this.lobby.setLook(this.look);
       this.selfBody.setLook(this.look);
+      this.legsOnly(this.selfBody);
       this.viewmodel.setLook(this.look);
     }
   }
@@ -1522,6 +1518,10 @@ export class Engine {
 
   bleed(victimId, point, from, heavy = false, splat = true) {
     const remotePlayer = this.remotes.get(victimId);
+    if (remotePlayer?.festive) {
+      remotePlayer.sparkle(point, this.effects, heavy ? 6 : 3);
+      return;
+    }
     const wound = remotePlayer
       ? remotePlayer.addWound(point, point.clone().sub(from), this.effects)
       : null;
@@ -1669,7 +1669,9 @@ export class Engine {
       } else if (message.h && HEAVY_GUNS.has(message.w)) {
         victim.popHead(this.effects);
       }
-      if (message.g) {
+      if (message.g && victim.festive) {
+        victim.sparkle(victim.bleedPoint(message.h), this.effects, 10, 1.2);
+      } else if (message.g) {
         this.effects.gush(() => victim.bleedPoint(message.h), 1.5);
         setTimeout(
           () => this.remotes.get(message.v) === victim && this.effects.pool(victim.bodyPoint()),
@@ -2085,6 +2087,19 @@ export class Engine {
       this.drawStart = now;
       this.audio.draw();
     }
+  }
+
+  fitLook(look) {
+    return sanitizeLook(look);
+  }
+
+  legsOnly(rig) {
+    rig.torso.visible = false;
+    rig.pelvis.children.forEach((child) => {
+      if (child.isMesh) {
+        child.visible = false;
+      }
+    });
   }
 
   canBuyNow() {

@@ -2,6 +2,15 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { outfitOf, skinOf, DEFAULT_LOOK } from '../../shared/look.js';
+import {
+  buildSantaBody,
+  buildTreeBody,
+  buildSantaHead,
+  buildTreeHead,
+  makeLightMats,
+  blinkLights,
+} from './festive.js';
+import { POLITICIAN_BODIES, buildPoliticianHead } from './politicians.js';
 import { WEAPONS } from '../../shared/weapons.js';
 import { BUILDERS } from './guns.js';
 import { applySkin } from './skins.js';
@@ -582,128 +591,96 @@ function stretch(metalness, start, end, thickness) {
   metalness.quaternion.setFromUnitVectors(AXIS_Z, scratchDirection.multiplyScalar(1 / length));
 }
 
+function soldierBody({ pelvis, torso, head, m, teamMat, tactical }) {
+  const { suit, vest, pouch, skin } = m;
+  pelvis.add(block(0.42, 0.2, 0.24, suit, 0, -0.03, 0));
+  pelvis.add(block(0.44, 0.05, 0.26, BOOT, 0, 0.03, 0));
+  pelvis.add(block(0.08, 0.06, 0.03, BOOT, 0, 0.03, -0.13));
+  const legs = [-1, 1].map((side) => {
+    const thigh = new THREE.Group();
+    thigh.position.set(side * 0.12, -0.05, 0);
+    thigh.add(block(0.17, 0.47, 0.2, suit, 0, -0.22, 0));
+    thigh.add(block(0.18, 0.12, 0.17, pouch, 0, -0.3, -0.03));
+    const knee = new THREE.Group();
+    knee.position.y = -0.45;
+    knee.add(block(0.16, 0.42, 0.19, suit, 0, -0.2, 0));
+    knee.add(block(0.19, 0.13, 0.29, BOOT, 0, -0.4, -0.04));
+    knee.add(block(0.2, 0.035, 0.3, BOOT, 0, -0.465, -0.04));
+    knee.add(block(0.175, 0.1, 0.205, BOOT, 0, -0.3, 0));
+    knee.add(block(0.14, 0.13, 0.05, BOOT, 0, -0.03, -0.095));
+    if (tactical && fineDetail) {
+      knee.add(block(0.11, 0.095, 0.024, suit, 0, -0.03, -0.12));
+      for (const height of [-0.09, -0.17]) {
+        knee.add(block(0.17, 0.024, 0.2, BOOT, 0, height, 0));
+      }
+      thigh.add(block(0.18, 0.04, 0.215, pouch, 0, -0.256, 0));
+      knee.add(block(0.18, 0.069, 0.094, BOOT, 0, -0.405, -0.16));
+    }
+    if (side === 1) {
+      thigh.add(block(0.05, 0.17, 0.11, BOOT, 0.105, -0.2, 0));
+      thigh.add(block(0.19, 0.03, 0.215, BOOT, 0, -0.14, 0));
+    }
+    thigh.add(knee);
+    pelvis.add(thigh);
+    return { thigh, knee };
+  });
+
+  torso.add(block(0.44, 0.5, 0.24, suit, 0, 0.3, 0));
+  torso.add(block(0.5, 0.42, 0.31, vest, 0, 0.3, 0));
+  for (const positionX of [-0.14, 0, 0.14]) {
+    torso.add(block(0.11, 0.13, 0.06, pouch, positionX, 0.18, -0.17));
+  }
+  torso.add(block(0.12, 0.08, 0.12, skin, 0, 0.58, 0));
+  torso.add(block(0.2, 0.05, 0.2, suit, 0, 0.555, 0));
+  for (const side of [-1, 1]) {
+    torso.add(block(0.14, 0.13, 0.19, suit, side * 0.27, 0.46, 0));
+    torso.add(block(0.07, 0.05, 0.33, vest, side * 0.14, 0.525, 0));
+    torso.add(block(0.05, 0.15, 0.17, pouch, side * 0.262, 0.2, 0.01));
+  }
+  torso.add(block(0.34, 0.24, 0.04, vest, 0, 0.38, -0.165));
+  torso.add(block(0.38, 0.32, 0.05, vest, 0, 0.32, 0.165));
+  torso.add(block(0.09, 0.15, 0.05, pouch, -0.13, 0.4, 0.2));
+  torso.add(block(0.14, 0.035, 0.02, pouch, 0.09, 0.44, -0.19));
+  if (tactical && fineDetail) {
+    for (const offset of [-0.14, 0, 0.14]) {
+      torso.add(block(0.116, 0.044, 0.022, vest, offset, 0.224, -0.201));
+      torso.add(block(0.026, 0.068, 0.014, pouch, offset, 0.2, -0.215));
+    }
+    for (const side of [-1, 1]) {
+      const strap = block(0.055, 0.24, 0.022, pouch, side * 0.158, 0.406, -0.19);
+      strap.rotation.z = side * 0.16;
+      torso.add(strap);
+      for (const height of [0.34, 0.365]) {
+        torso.add(block(0.069, 0.012, 0.014, vest, side * 0.167, height, -0.205));
+      }
+    }
+    for (const height of [0.21, 0.26, 0.31]) {
+      torso.add(block(0.35, 0.023, 0.014, pouch, 0, height, 0.193));
+    }
+  }
+  const pads = [
+    block(0.17, 0.11, 0.21, teamMat, 0.29, 0.53, 0),
+    block(0.17, 0.11, 0.21, teamMat, -0.29, 0.53, 0),
+  ];
+  head.add(block(0.22, 0.25, 0.24, skin, 0, 0.13, 0));
+  return { legs, pads, armMat: suit, gloveMat: GLOVE, armW: [0.12, 0.1] };
+}
+
+const FESTIVE_BODIES = { santa: buildSantaBody, tree: buildTreeBody, ...POLITICIAN_BODIES };
+
 export class CharacterRig {
   constructor(look = DEFAULT_LOOK, { lowReady = false, tactical = false } = {}) {
     this.lowReady = lowReady;
     this.tactical = tactical;
     this.m = makeLookMats();
     this.teamMat = createMaterial(0x888888, 0.7, 0.1);
-    const { suit, vest, pouch, skin } = this.m;
-
-    const root = (this.root = new THREE.Group());
-    const pelvis = (this.pelvis = new THREE.Group());
-    pelvis.position.y = 0.95;
-    pelvis.add(block(0.42, 0.2, 0.24, suit, 0, -0.03, 0));
-    pelvis.add(block(0.44, 0.05, 0.26, BOOT, 0, 0.03, 0));
-    pelvis.add(block(0.08, 0.06, 0.03, BOOT, 0, 0.03, -0.13));
-    this.legs = [-1, 1].map((side) => {
-      const thigh = new THREE.Group();
-      thigh.position.set(side * 0.12, -0.05, 0);
-      thigh.add(block(0.17, 0.47, 0.2, suit, 0, -0.22, 0));
-      thigh.add(block(0.18, 0.12, 0.17, pouch, 0, -0.3, -0.03));
-      const knee = new THREE.Group();
-      knee.position.y = -0.45;
-      knee.add(block(0.16, 0.42, 0.19, suit, 0, -0.2, 0));
-      knee.add(block(0.19, 0.13, 0.29, BOOT, 0, -0.4, -0.04));
-      knee.add(block(0.2, 0.035, 0.3, BOOT, 0, -0.465, -0.04));
-      knee.add(block(0.175, 0.1, 0.205, BOOT, 0, -0.3, 0));
-      knee.add(block(0.14, 0.13, 0.05, BOOT, 0, -0.03, -0.095));
-      if (tactical && fineDetail) {
-        knee.add(block(0.11, 0.095, 0.024, suit, 0, -0.03, -0.12));
-        for (const height of [-0.09, -0.17]) {
-          knee.add(block(0.17, 0.024, 0.2, BOOT, 0, height, 0));
-        }
-        thigh.add(block(0.18, 0.04, 0.215, pouch, 0, -0.256, 0));
-        knee.add(block(0.18, 0.069, 0.094, BOOT, 0, -0.405, -0.16));
-      }
-      if (side === 1) {
-        thigh.add(block(0.05, 0.17, 0.11, BOOT, 0.105, -0.2, 0));
-        thigh.add(block(0.19, 0.03, 0.215, BOOT, 0, -0.14, 0));
-      }
-      thigh.add(knee);
-      pelvis.add(thigh);
-      return { thigh, knee };
-    });
-
-    const torso = (this.torso = new THREE.Group());
-    torso.add(block(0.44, 0.5, 0.24, suit, 0, 0.3, 0));
-    torso.add(block(0.5, 0.42, 0.31, vest, 0, 0.3, 0));
-    for (const positionX of [-0.14, 0, 0.14]) {
-      torso.add(block(0.11, 0.13, 0.06, pouch, positionX, 0.18, -0.17));
-    }
-    torso.add(block(0.12, 0.08, 0.12, skin, 0, 0.58, 0));
-    torso.add(block(0.2, 0.05, 0.2, suit, 0, 0.555, 0));
-    for (const side of [-1, 1]) {
-      torso.add(block(0.14, 0.13, 0.19, suit, side * 0.27, 0.46, 0));
-      torso.add(block(0.07, 0.05, 0.33, vest, side * 0.14, 0.525, 0));
-      torso.add(block(0.05, 0.15, 0.17, pouch, side * 0.262, 0.2, 0.01));
-    }
-    torso.add(block(0.34, 0.24, 0.04, vest, 0, 0.38, -0.165));
-    torso.add(block(0.38, 0.32, 0.05, vest, 0, 0.32, 0.165));
-    torso.add(block(0.09, 0.15, 0.05, pouch, -0.13, 0.4, 0.2));
-    torso.add(block(0.14, 0.035, 0.02, pouch, 0.09, 0.44, -0.19));
-    if (tactical && fineDetail) {
-      for (const offset of [-0.14, 0, 0.14]) {
-        torso.add(block(0.116, 0.044, 0.022, vest, offset, 0.224, -0.201));
-        torso.add(block(0.026, 0.068, 0.014, pouch, offset, 0.2, -0.215));
-      }
-      for (const side of [-1, 1]) {
-        const strap = block(0.055, 0.24, 0.022, pouch, side * 0.158, 0.406, -0.19);
-        strap.rotation.z = side * 0.16;
-        torso.add(strap);
-        for (const height of [0.34, 0.365]) {
-          torso.add(block(0.069, 0.012, 0.014, vest, side * 0.167, height, -0.205));
-        }
-      }
-      for (const height of [0.21, 0.26, 0.31]) {
-        torso.add(block(0.35, 0.023, 0.014, pouch, 0, height, 0.193));
-      }
-    }
-    this.pads = [
-      block(0.17, 0.11, 0.21, this.teamMat, 0.29, 0.53, 0),
-      block(0.17, 0.11, 0.21, this.teamMat, -0.29, 0.53, 0),
-    ];
-    this.pads.forEach((pad) => {
-      pad.visible = false;
-      pad.userData.keep = true;
-      torso.add(pad);
-    });
-    const head = (this.head = new THREE.Group());
-    head.position.y = 0.6;
-    head.add(block(0.22, 0.25, 0.24, skin, 0, 0.13, 0));
-    this.gear = new THREE.Group();
-    this.gear.position.y = 0.005;
-    head.add(this.gear);
-    torso.add(head);
-
-    this.arm = [0, 1, 2, 3].map((index) => {
-      const metalness = new THREE.Mesh(fineDetail ? UNIT : UNIT_PLAIN, suit);
-      metalness.castShadow = true;
-      metalness.userData.keep = true;
-      metalness.userData.w = index % 2 === 0 ? 0.12 : 0.1;
-      torso.add(metalness);
-      return metalness;
-    });
-    this.gloves = [0, 1].map(() => {
-      const group = block(0.08, 0.08, 0.1, GLOVE, 0, 0, 0);
-      group.userData.keep = true;
-      torso.add(group);
-      return group;
-    });
-    this.weaponHolder = new THREE.Group();
-    torso.add(this.weaponHolder);
-    pelvis.add(torso);
+    this.root = new THREE.Group();
     this.tilt = new THREE.Group();
-    this.tilt.add(pelvis);
-    root.add(this.tilt);
-    // Everything that never moves relative to its bone becomes one mesh per material.
-    mergeStatic(pelvis);
-    mergeStatic(torso);
-    mergeStatic(head);
-    for (const { thigh, knee } of this.legs) {
-      mergeStatic(thigh);
-      mergeStatic(knee);
-    }
+    this.root.add(this.tilt);
+    this.weaponHolder = new THREE.Group();
+    this.char = null;
+    this.team = -1;
+    this.lights = [];
 
     this.weaponId = null;
     this.mode = 'primary';
@@ -728,19 +705,101 @@ export class CharacterRig {
     this.setLook(look);
   }
 
+  buildBody(char) {
+    if (this.pelvis) {
+      this.torso.remove(this.weaponHolder);
+      this.tilt.remove(this.pelvis);
+      disposeGroup(this.pelvis);
+    }
+    this.char = char;
+    this.lights = char === 'tree' ? makeLightMats() : [];
+    const pelvis = (this.pelvis = new THREE.Group());
+    pelvis.position.y = 0.95;
+    const torso = (this.torso = new THREE.Group());
+    const head = (this.head = new THREE.Group());
+    head.position.y = 0.6;
+    const context = {
+      pelvis,
+      torso,
+      head,
+      block,
+      m: this.m,
+      teamMat: this.teamMat,
+      tactical: this.tactical,
+      lights: this.lights,
+    };
+    const body = (FESTIVE_BODIES[char] || soldierBody)(context);
+    this.legs = body.legs;
+    this.pads = body.pads;
+    this.pads.forEach((pad) => {
+      pad.visible = false;
+      pad.userData.keep = true;
+      torso.add(pad);
+    });
+    this.gear = new THREE.Group();
+    this.gear.position.y = 0.005;
+    head.add(this.gear);
+    torso.add(head);
+
+    this.arm = [0, 1, 2, 3].map((index) => {
+      const mesh = new THREE.Mesh(fineDetail ? UNIT : UNIT_PLAIN, body.armMat);
+      mesh.castShadow = true;
+      mesh.userData.keep = true;
+      mesh.userData.w = body.armW[index % 2];
+      torso.add(mesh);
+      return mesh;
+    });
+    this.gloves = [0, 1].map(() => {
+      const glove = block(0.08, 0.08, 0.1, body.gloveMat, 0, 0, 0);
+      glove.userData.keep = true;
+      torso.add(glove);
+      return glove;
+    });
+    torso.add(this.weaponHolder);
+    pelvis.add(torso);
+    this.tilt.add(pelvis);
+    // Everything that never moves relative to its bone becomes one mesh per material.
+    mergeStatic(pelvis);
+    mergeStatic(torso);
+    mergeStatic(head);
+    for (const { thigh, knee } of this.legs) {
+      mergeStatic(thigh);
+      mergeStatic(knee);
+    }
+    this.vestOn = undefined;
+    this.setTeam(this.team, true);
+  }
+
+  buildHead(look) {
+    if (this.char === 'santa') {
+      return buildSantaHead(0.22, 0.25, 0.24, this.m, part);
+    }
+    if (this.char === 'tree') {
+      return buildTreeHead(0.22, 0.25, 0.24, this.lights, part);
+    }
+    if (POLITICIAN_BODIES[this.char]) {
+      return buildPoliticianHead(this.char, 0.22, 0.25, 0.24, this.m, part);
+    }
+    return buildHeadgear(look, 0.22, 0.25, 0.24, this.m);
+  }
+
   setLook(look) {
     const key = JSON.stringify(look);
     if (key === this.lookKey) {
       return;
     }
     this.lookKey = key;
+    const char = look.char || 'soldier';
+    if (char !== this.char) {
+      this.buildBody(char);
+    }
     applyLookColors(this.m, look);
     disposeGroup(this.gear);
     this.gear.clear();
-    const headgear = buildHeadgear(look, 0.22, 0.25, 0.24, this.m);
+    const headgear = this.buildHead(look);
     this.gear.add(headgear);
     // Eyes stay separate so they can blink, but as one mesh per colour pivoting at eye height.
-    const eyeHeight = 0.25 * 0.6;
+    const eyeHeight = headgear.userData.eyeY ?? 0.25 * 0.6;
     const eyeParts = headgear.children.filter((object) => object.userData.eye);
     const lids = new THREE.Group();
     lids.position.y = eyeHeight;
@@ -755,7 +814,11 @@ export class CharacterRig {
     this.blinkAt = this.t + 1 + Math.random() * 3;
   }
 
-  setTeam(team) {
+  setTeam(team, force = false) {
+    if (team === this.team && !force) {
+      return;
+    }
+    this.team = team;
     const on = team === 0 || team === 1;
     this.pads.forEach((pad) => {
       pad.visible = on;
@@ -980,6 +1043,10 @@ export class CharacterRig {
 
   update(deltaTime, object = {}) {
     this.lastO = object;
+    if (this.lights.length) {
+      this.lightT = (this.lightT || 0) + deltaTime;
+      blinkLights(this.lights, this.lightT);
+    }
     if (this.dead) {
       this.updateDead(deltaTime);
       return;
@@ -1268,6 +1335,7 @@ export class CharacterRig {
   dispose() {
     disposeGroup(this.root);
     Object.values(this.m).forEach((metalness) => metalness.dispose());
+    this.lights.forEach((light) => light.dispose());
     this.teamMat.dispose();
   }
 }

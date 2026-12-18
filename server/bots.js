@@ -71,6 +71,8 @@ export function randomLoadout(team) {
   };
 }
 
+const BOT_CHARACTERS = ['soldier', 'soldier', 'santa', 'tree'];
+
 export function makeBot(id, number, skill) {
   const primary = pick(PRIMARIES.filter((weapon) => !weapon.disabled)).id;
   const look = {
@@ -78,6 +80,7 @@ export function makeBot(id, number, skill) {
     outfit: pick(OUTFITS).id,
     face: pick(FACES).id,
     skin: pick(SKIN_TONES).id,
+    char: pick(BOT_CHARACTERS),
   };
   const skins = {};
   for (const weapon of WEAPONS) {

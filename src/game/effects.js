@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { makeLightMats, blinkLights } from './festive.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const MAX_DECALS = 200;
@@ -7,6 +8,10 @@ const TRACER_SPEED = 220;
 const TRACER_WIDTH_M = 0.075;
 
 const rand = (min, max) => min + Math.random() * (max - min);
+const BULB_GEO = new THREE.SphereGeometry(0.03, 8, 6);
+const BULB_MATS = makeLightMats();
+const BULB_LIFE_S = 25;
+const MAX_BULBS = 160;
 
 function canvasTexture(size, draw) {
   const canvas = document.createElement('canvas');
@@ -1022,18 +1027,39 @@ export class Effects {
     this.muzzleLight(point, size);
   }
 
-  gib(object, velocity, spin, owner = null) {
+  gib(object, velocity, spin, owner = null, { clean = false, life = 600 } = {}) {
     this.scene.add(object);
     (this.gibs ||= []).push({
       obj: object,
       v: velocity,
       spin,
       owner,
-      bleed: 1.6,
+      clean,
+      bleed: clean ? 0 : 1.6,
       acc: 0,
       landed: false,
-      life: 600,
+      life,
     });
+  }
+
+  // Fairy lights burst off a Christmas tree where blood would spray from anyone else.
+  twinkle(point, count = 4, owner = null, power = 1) {
+    for (let index = 0; index < count; index++) {
+      const bulb = new THREE.Mesh(BULB_GEO, BULB_MATS[index % BULB_MATS.length]);
+      bulb.position.copy(point);
+      this.gib(
+        bulb,
+        new THREE.Vector3(rand(-2.5, 2.5) * power, rand(1.5, 4.5) * power, rand(-2.5, 2.5) * power),
+        new THREE.Vector3(rand(-10, 10), rand(-10, 10), rand(-10, 10)),
+        owner,
+        { clean: true, life: BULB_LIFE_S },
+      );
+    }
+    const bulbs = this.gibs.filter((gib) => gib.obj.geometry === BULB_GEO);
+    for (const extra of bulbs.slice(0, Math.max(0, bulbs.length - MAX_BULBS))) {
+      this.scene.remove(extra.obj);
+      this.gibs.splice(this.gibs.indexOf(extra), 1);
+    }
   }
 
   removeGibsOf(owner) {
@@ -1403,6 +1429,8 @@ export class Effects {
   }
 
   update(deltaTime) {
+    this.bulbT = (this.bulbT || 0) + deltaTime;
+    blinkLights(BULB_MATS, this.bulbT);
     for (let index = (this.gibs || []).length - 1; index >= 0; index--) {
       const gib = this.gibs[index];
       gib.life -= deltaTime;
@@ -1416,7 +1444,7 @@ export class Effects {
         const groundY = this.ground(object.position.x, object.position.z) + 0.08;
         if (object.position.y < groundY) {
           object.position.y = groundY;
-          if (this.tactical && gib.v.y < -2) {
+          if (this.tactical && !gib.clean && gib.v.y < -2) {
             this.bloodSplat(
               new THREE.Vector3(object.position.x, groundY - 0.08, object.position.z),
               [0, 1, 0],
@@ -1430,6 +1458,8 @@ export class Effects {
           gib.spin.multiplyScalar(0.5);
           if (Math.hypot(gib.v.x, gib.v.y, gib.v.z) < 0.8) {
             gib.landed = true;
+          }
+          if (gib.landed && !gib.clean) {
             this.pool(new THREE.Vector3(object.position.x, groundY - 0.08, object.position.z));
           }
         }

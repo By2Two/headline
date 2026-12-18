@@ -4,6 +4,8 @@ import { BUILDERS, SKIN, SLEEVE, buildDefuseKit } from './guns.js';
 import { applyMetalEnv } from './envMap.js';
 import { muzzleTexture } from './effects.js';
 import { outfitOf, skinOf } from '../../shared/look.js';
+import { FESTIVE_VIEWMODEL } from './festive.js';
+import { POLITICIAN_VIEWMODEL } from './politicians.js';
 import { applySkin } from './skins.js';
 import { knifeAnim } from './knifeAnims.js';
 import {
@@ -203,8 +205,9 @@ export class Viewmodel {
   }
 
   setLook(look) {
-    SKIN.color.setHex(skinOf(look).color);
-    SLEEVE.color.setHex(outfitOf(look).suit);
+    const festive = FESTIVE_VIEWMODEL[look.char] || POLITICIAN_VIEWMODEL[look.char];
+    SKIN.color.setHex(festive?.hand ?? skinOf(look).color);
+    SLEEVE.color.setHex(festive ? festive.sleeve : outfitOf(look).suit);
   }
 
   setSkins(map) {

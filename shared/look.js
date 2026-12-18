@@ -1,3 +1,11 @@
+export const CHARACTERS = [
+  { id: 'soldier', name: 'Soldier', desc: 'Fully customizable operator.' },
+  { id: 'santa', name: 'Santa Claus', desc: 'Ho ho ho. Bleeds like everyone else.' },
+  { id: 'tree', name: 'Christmas Tree', desc: 'Blinks. Sheds fairy lights instead of blood.' },
+  { id: 'president', name: 'The President', desc: 'Navy suit, sash and a silver beard.' },
+  { id: 'deputy', name: 'The Deputy', desc: 'Black suit, sharp haircut and a borrowed sash.' },
+];
+
 export const HEADGEAR = [
   { id: 'helmet', name: 'Helmet' },
   { id: 'cap', name: 'Cap' },
@@ -35,7 +43,13 @@ export const SKINS = [
   { id: 'dark', name: 'Dark', color: 0x5a3824 },
 ];
 
-export const DEFAULT_LOOK = { head: 'helmet', outfit: 'forest', face: 'mask', skin: 'tan' };
+export const DEFAULT_LOOK = {
+  head: 'helmet',
+  outfit: 'forest',
+  face: 'mask',
+  skin: 'tan',
+  char: 'soldier',
+};
 
 const pick = (list, id, definition) =>
   list.some((options) => options.id === id) ? id : definition;
@@ -57,8 +71,11 @@ export function sanitizeLook(look) {
     outfit: pick(OUTFITS, options.outfit, DEFAULT_LOOK.outfit),
     face: pick(FACES, options.face, DEFAULT_LOOK.face),
     skin: pick(SKINS, options.skin, DEFAULT_LOOK.skin),
+    char: pick(CHARACTERS, options.char, DEFAULT_LOOK.char),
   };
 }
+
+export const soldierLook = (look) => ({ ...sanitizeLook(look), char: 'soldier' });
 
 export const outfitOf = (look) =>
   OUTFITS.find((options) => options.id === look.outfit) || OUTFITS[0];
@@ -69,6 +86,7 @@ const LISTS = [
   ['outfit', OUTFITS],
   ['face', FACES],
   ['skin', SKINS],
+  ['char', CHARACTERS],
 ];
 export const encodeLook = (look) =>
   LISTS.map(([listKey, list]) =>

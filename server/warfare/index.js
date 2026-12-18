@@ -3,7 +3,7 @@ import { NADE } from '../../shared/nade.js';
 import { MIL_MAPS, mapId } from '../../shared/warfare/maps.js';
 import { TICK_MS, PLAYER } from '../../shared/constants.js';
 import { pelletDirs } from '../../shared/pellets.js';
-import { encodeLook, sanitizeLook } from '../../shared/look.js';
+import { encodeLook, soldierLook } from '../../shared/look.js';
 import {
   MIL,
   RANKS,
@@ -585,7 +585,7 @@ export function milJoin(room, player, message) {
       .replace(/[^\p{L}\p{N} _.-]/gu, '')
       .slice(0, 16) || 'Player';
   player.xp = 0;
-  player.lk = encodeLook(sanitizeLook(message.look));
+  player.lk = encodeLook(soldierLook(message.look));
   player.skins = {};
   player.kills = 0;
   player.deaths = 0;
